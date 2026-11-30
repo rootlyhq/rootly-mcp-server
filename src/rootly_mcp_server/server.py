@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextvars import ContextVar
 from typing import Any
 
+import fastmcp
 import fastmcp.server.middleware as fastmcp_middleware
 import mcp.types as mt
 from fastmcp import FastMCP
@@ -1242,6 +1243,26 @@ def _drop_null_arguments(
     return kept
 
 
+SUBSCRIPTIONS_LISTEN_ENV = "FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN"
+
+
+def disable_subscriptions_listen() -> None:
+    """Turn off FastMCP's `subscriptions/listen` streams unless the env var sets them.
+
+    From FastMCP 4.2.5, every 2026-07-28 client holds one open listen stream
+    per connection (up to 1024 per process, then refused) to receive
+    list-changed notifications. This server never sends any: its tool list is
+    fixed per server, and toolsets filter per request. On the hosted
+    deployment, several replicas sit behind a load balancer, so those streams
+    would be open connections with nothing to deliver. Off, the server answers
+    `subscriptions/listen` with METHOD_NOT_FOUND and advertises `listChanged`
+    as false, as FastMCP 4.2.4 did. FastMCP reads the setting when a server is
+    created, so this runs first in create_rootly_mcp_server.
+    """
+    if os.getenv(SUBSCRIPTIONS_LISTEN_ENV) is None:
+        fastmcp.settings.enable_subscriptions_listen = False
+
+
 def create_rootly_mcp_server(
     swagger_path: str | None = None,
     name: str = "Rootly",
@@ -1277,6 +1298,7 @@ def create_rootly_mcp_server(
     Returns:
         A FastMCP server instance.
     """
+    disable_subscriptions_listen()
     # Set default allowed paths if none provided
     if allowed_paths is None:
         allowed_paths = DEFAULT_ALLOWED_PATHS
