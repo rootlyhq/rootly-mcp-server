@@ -1,5 +1,6 @@
 """Unit tests for on-call handoff tools."""
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -857,6 +858,28 @@ class TestLookupMapsHelper:
 
         await self._list_shifts_as(tools, "Bearer token-b")
         assert self._lookup_call_count(request) == 6
+
+    async def test_hosted_cold_lookups_for_different_credentials_run_concurrently(self):
+        tools, request = self._register_hosted()
+        release = asyncio.Event()
+
+        async def responder(method, url, params=None, **_):
+            if url == "/v1/users" and transport._session_auth_token.get("") == "Bearer token-a":
+                await release.wait()
+            if url in ("/v1/users", "/v1/schedules", "/v1/teams"):
+                return self._ok({"data": [], "meta": {"total_pages": 1}})
+            if url == "/v1/shifts":
+                return self._ok({"data": [], "included": [], "meta": {"total_pages": 1}})
+            raise AssertionError(f"unexpected call: {url}")
+
+        request.side_effect = responder
+        slow = asyncio.create_task(self._list_shifts_as(tools, "Bearer token-a"))
+        await asyncio.sleep(0)
+        try:
+            await asyncio.wait_for(self._list_shifts_as(tools, "Bearer token-b"), timeout=2)
+        finally:
+            release.set()
+            await slow
 
     async def test_hosted_lookup_without_credential_is_not_cached(self):
         tools, request = self._register_hosted()

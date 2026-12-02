@@ -1596,7 +1596,8 @@ def register_oncall_tools(
     _LOOKUP_MAPS_TTL_SECONDS = 300
     _LOOKUP_MAPS_MAX_ENTRIES = 256
     _lookup_maps_cache: dict[str, dict[str, Any]] = {}
-    _lookup_maps_lock = asyncio.Lock()
+    # One lock per cache key, so a cold lookup only waits on the same key.
+    _lookup_maps_locks: dict[str, asyncio.Lock] = {}
 
     def _lookup_cache_key() -> str | None:
         """Cache key for the caller's credentials, or None to skip the cache."""
@@ -2081,14 +2082,7 @@ def register_oncall_tools(
         if entry is not None:
             return _from_entry(entry)
 
-        # Acquire lock to prevent concurrent fetches
-        async with _lookup_maps_lock:
-            # Re-check cache after acquiring lock
-            now = time.time()
-            entry = _fresh_entry(now)
-            if entry is not None:
-                return _from_entry(entry)
-
+        async def _load(now: float) -> dict[str, Any]:
             # Users, schedules, and teams have no dependency on each other,
             # so fetch them concurrently. Within each, pagination after the
             # first page also fans out. A shared semaphore caps total
@@ -2124,7 +2118,7 @@ def register_oncall_tools(
             # Its absence therefore separates "upstream did not answer" from a
             # workspace that genuinely has no schedules, which a plain
             # `if schedules_map` cannot tell apart.
-            entry = {
+            return {
                 "data": (users_map, schedules_map, teams_map),
                 "timestamp": now,
                 "schedules_complete": bool(
@@ -2133,19 +2127,37 @@ def register_oncall_tools(
                 ),
             }
 
-            if cache_key is not None:
-                for key in [
-                    k
-                    for k, v in _lookup_maps_cache.items()
-                    if (now - v["timestamp"]) >= _LOOKUP_MAPS_TTL_SECONDS
-                ]:
-                    del _lookup_maps_cache[key]
-                while len(_lookup_maps_cache) >= _LOOKUP_MAPS_MAX_ENTRIES:
-                    oldest = min(
-                        _lookup_maps_cache, key=lambda k: _lookup_maps_cache[k]["timestamp"]
-                    )
-                    del _lookup_maps_cache[oldest]
-                _lookup_maps_cache[cache_key] = entry
+        if cache_key is None:
+            return _from_entry(await _load(time.time()))
+
+        # Acquire this key's lock so concurrent misses for it share one fetch
+        lock = _lookup_maps_locks.setdefault(cache_key, asyncio.Lock())
+        async with lock:
+            # Re-check cache after acquiring lock
+            now = time.time()
+            entry = _fresh_entry(now)
+            if entry is not None:
+                return _from_entry(entry)
+
+            entry = await _load(now)
+
+            for key in [
+                k
+                for k, v in _lookup_maps_cache.items()
+                if (now - v["timestamp"]) >= _LOOKUP_MAPS_TTL_SECONDS
+            ]:
+                del _lookup_maps_cache[key]
+            while len(_lookup_maps_cache) >= _LOOKUP_MAPS_MAX_ENTRIES:
+                oldest = min(_lookup_maps_cache, key=lambda k: _lookup_maps_cache[k]["timestamp"])
+                del _lookup_maps_cache[oldest]
+            _lookup_maps_cache[cache_key] = entry
+
+            for key in [
+                k
+                for k, held in _lookup_maps_locks.items()
+                if k not in _lookup_maps_cache and not held.locked()
+            ]:
+                del _lookup_maps_locks[key]
 
             return _from_entry(entry)
 
