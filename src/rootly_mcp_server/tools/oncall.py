@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 from collections.abc import Awaitable, Callable
@@ -13,6 +14,7 @@ import httpx2
 from mcp.types import ToolAnnotations
 from pydantic import AliasChoices, Field
 
+from .. import transport
 from ..exceptions import RootlyAPIError, RootlyValidationError
 from ..och_client import OnCallHealthClient
 from ..validators import validate_page_params
@@ -336,6 +338,7 @@ def register_oncall_tools(
     mcp_error: MCPErrorLike,
     *,
     enable_oncall_health: bool = True,
+    hosted: bool = False,
 ) -> None:
     """Register on-call analysis and scheduling tools on the MCP server."""
 
@@ -1584,19 +1587,35 @@ def register_oncall_tools(
             max_incidents=DEFAULT_MAX_SHIFT_INCIDENT_RESULTS,
         )
 
-    # Cache for lookup maps (TTL: 5 minutes)
-    _lookup_maps_cache: dict[str, Any] = {
-        "data": None,
-        "timestamp": 0.0,
-        "ttl_seconds": 300,  # 5 minutes
-        # Whether the cached schedules listing is the whole set. The lookup is
-        # bounded by a page budget and best-effort about failures, so a short
-        # map has two very different meanings. Anyone turning "not in the map"
-        # into a statement about the workspace -- rather than into a display
-        # name -- has to know which one they are holding.
-        "schedules_complete": False,
-    }
-    _lookup_maps_lock = asyncio.Lock()
+    # Lookup maps (users, schedules, teams), cached for 5 minutes per caller.
+    # Each entry also records whether its schedules listing is the whole set.
+    # The lookup is bounded by a page budget and best-effort about failures,
+    # so a short map has two very different meanings. Anyone turning "not in
+    # the map" into a statement about the workspace -- rather than into a
+    # display name -- has to know which one they are holding.
+    _LOOKUP_MAPS_TTL_SECONDS = 300
+    _LOOKUP_MAPS_MAX_ENTRIES = 256
+    _lookup_maps_cache: dict[str, dict[str, Any]] = {}
+    # One lock per cache key, so a cold lookup only waits on the same key.
+    _lookup_maps_locks: dict[str, asyncio.Lock] = {}
+
+    def _lookup_cache_key() -> str | None:
+        """Cache key for the caller's credentials, or None to skip the cache."""
+        if not hosted:
+            return "local"
+        try:
+            from fastmcp.server.dependencies import get_http_headers
+
+            headers = transport._normalize_headers(get_http_headers())
+        except Exception:
+            headers = {}
+        auth_header = headers.get("authorization", "") or transport._session_auth_token.get("")
+        token = auth_header.strip()
+        if token.lower().startswith("bearer "):
+            token = token[7:].strip()
+        if not token:
+            return None
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
     async def _fetch_schedule_shift_window(
         schedule_id: str,
@@ -2029,39 +2048,41 @@ def register_oncall_tools(
             report["truncated"] = True
         return items
 
-    async def _fetch_users_and_schedules_maps() -> tuple[
-        dict[str, Any], dict[str, Any], dict[str, Any]
-    ]:
+    async def _fetch_users_and_schedules_maps(
+        meta: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         """Fetch all users, schedules, and teams to build lookup maps.
 
-        Results are cached for 5 minutes to avoid repeated API calls.
+        Results are cached for 5 minutes per caller to avoid repeated API
+        calls. Callers get their own copies of the maps and may add to them.
+        If `meta` is given, `meta["schedules_complete"]` is set.
         """
         import time
 
+        cache_key = _lookup_cache_key()
+
+        def _from_entry(
+            entry: dict[str, Any],
+        ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+            if meta is not None:
+                meta["schedules_complete"] = entry["schedules_complete"]
+            users_map, schedules_map, teams_map = entry["data"]
+            return dict(users_map), dict(schedules_map), dict(teams_map)
+
+        def _fresh_entry(now: float) -> dict[str, Any] | None:
+            if cache_key is None:
+                return None
+            entry = _lookup_maps_cache.get(cache_key)
+            if entry is not None and (now - entry["timestamp"]) < _LOOKUP_MAPS_TTL_SECONDS:
+                return entry
+            return None
+
         # Check cache (fast path without lock)
-        now = time.time()
-        if (
-            _lookup_maps_cache["data"] is not None
-            and (now - _lookup_maps_cache["timestamp"]) < _lookup_maps_cache["ttl_seconds"]
-        ):
-            return cast(
-                tuple[dict[str, Any], dict[str, Any], dict[str, Any]],
-                _lookup_maps_cache["data"],
-            )
+        entry = _fresh_entry(time.time())
+        if entry is not None:
+            return _from_entry(entry)
 
-        # Acquire lock to prevent concurrent fetches
-        async with _lookup_maps_lock:
-            # Re-check cache after acquiring lock
-            now = time.time()
-            if (
-                _lookup_maps_cache["data"] is not None
-                and (now - _lookup_maps_cache["timestamp"]) < _lookup_maps_cache["ttl_seconds"]
-            ):
-                return cast(
-                    tuple[dict[str, Any], dict[str, Any], dict[str, Any]],
-                    _lookup_maps_cache["data"],
-                )
-
+        async def _load(now: float) -> dict[str, Any]:
             # Users, schedules, and teams have no dependency on each other,
             # so fetch them concurrently. Within each, pagination after the
             # first page also fans out. A shared semaphore caps total
@@ -2097,16 +2118,48 @@ def register_oncall_tools(
             # Its absence therefore separates "upstream did not answer" from a
             # workspace that genuinely has no schedules, which a plain
             # `if schedules_map` cannot tell apart.
-            _lookup_maps_cache["schedules_complete"] = bool(
-                schedules_report.get("fetched_pages") is not None
-                and not schedules_report.get("truncated")
-            )
+            return {
+                "data": (users_map, schedules_map, teams_map),
+                "timestamp": now,
+                "schedules_complete": bool(
+                    schedules_report.get("fetched_pages") is not None
+                    and not schedules_report.get("truncated")
+                ),
+            }
 
-            result = (users_map, schedules_map, teams_map)
-            _lookup_maps_cache["data"] = result
-            _lookup_maps_cache["timestamp"] = now
+        if cache_key is None:
+            return _from_entry(await _load(time.time()))
 
-            return result
+        # Acquire this key's lock so concurrent misses for it share one fetch
+        lock = _lookup_maps_locks.setdefault(cache_key, asyncio.Lock())
+        async with lock:
+            # Re-check cache after acquiring lock
+            now = time.time()
+            entry = _fresh_entry(now)
+            if entry is not None:
+                return _from_entry(entry)
+
+            entry = await _load(now)
+
+            for key in [
+                k
+                for k, v in _lookup_maps_cache.items()
+                if (now - v["timestamp"]) >= _LOOKUP_MAPS_TTL_SECONDS
+            ]:
+                del _lookup_maps_cache[key]
+            while len(_lookup_maps_cache) >= _LOOKUP_MAPS_MAX_ENTRIES:
+                oldest = min(_lookup_maps_cache, key=lambda k: _lookup_maps_cache[k]["timestamp"])
+                del _lookup_maps_cache[oldest]
+            _lookup_maps_cache[cache_key] = entry
+
+            for key in [
+                k
+                for k, held in _lookup_maps_locks.items()
+                if k not in _lookup_maps_cache and not held.locked()
+            ]:
+                del _lookup_maps_locks[key]
+
+            return _from_entry(entry)
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -2575,7 +2628,10 @@ def register_oncall_tools(
                 team_id_filter = {tid.strip() for tid in team_ids.split(",") if tid.strip()}
 
             # Fetch lookup maps
-            users_map, schedules_map, teams_map = await _fetch_users_and_schedules_maps()
+            lookup_meta: dict[str, Any] = {}
+            users_map, schedules_map, teams_map = await _fetch_users_and_schedules_maps(
+                meta=lookup_meta
+            )
 
             # Build schedule -> team mapping for naming, for every schedule
             # rather than only the selected ones: a shift names its schedule
@@ -2627,7 +2683,7 @@ def register_oncall_tools(
                 team_id_filter
                 and selected_schedule_ids is not None
                 and not selected_schedule_ids
-                and not _lookup_maps_cache["schedules_complete"]
+                and not lookup_meta.get("schedules_complete", False)
             ):
                 return mcp_error.tool_error(
                     "Cannot resolve team_ids to schedules: the schedule listing "

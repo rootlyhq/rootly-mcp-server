@@ -1719,6 +1719,7 @@ def create_rootly_mcp_server(
         make_authenticated_request=make_authenticated_request,
         mcp_error=MCPError,
         enable_oncall_health=not hosted,
+        hosted=hosted,
     )
 
     register_resource_handlers(
