@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from rootly_mcp_server import transport
 from rootly_mcp_server.tools.oncall import (
     DEFAULT_MAX_SHIFT_INCIDENT_RESULTS,
     SHIFT_INCIDENT_QUERY_FIELDS,
@@ -805,6 +806,114 @@ class TestLookupMapsHelper:
         # Three resources fetched once on the first call, zero on the second.
         assert first_lookup_calls == 3
         assert total_lookup_calls == 3
+
+    @staticmethod
+    def _register_hosted() -> tuple[dict[str, Any], AsyncMock]:
+        mcp = FakeMCP()
+        request = AsyncMock()
+        register_oncall_tools(
+            mcp=mcp,
+            make_authenticated_request=request,
+            mcp_error=FakeMCPError(),
+            enable_oncall_health=False,
+            hosted=True,
+        )
+        return mcp.tools, request
+
+    async def _list_shifts_as(self, tools: dict[str, Any], auth_header: str) -> dict[str, Any]:
+        reset = transport._session_auth_token.set(auth_header)
+        try:
+            return await tools["list_shifts"](
+                from_date="2026-02-09T00:00:00Z", to_date="2026-02-12T00:00:00Z"
+            )
+        finally:
+            transport._session_auth_token.reset(reset)
+
+    @staticmethod
+    def _lookup_call_count(request: AsyncMock) -> int:
+        return sum(
+            1
+            for c in request.call_args_list
+            if c.args[1] in ("/v1/users", "/v1/schedules", "/v1/teams")
+        )
+
+    def _hosted_responder(self):
+        def responder(method, url, params=None, headers=None, **_):
+            if url in ("/v1/users", "/v1/schedules", "/v1/teams"):
+                return self._ok({"data": [], "meta": {"total_pages": 1}})
+            if url == "/v1/shifts":
+                return self._ok({"data": [], "included": [], "meta": {"total_pages": 1}})
+            raise AssertionError(f"unexpected call: {url}")
+
+        return responder
+
+    async def test_hosted_lookup_cache_is_per_credential(self):
+        tools, request = self._register_hosted()
+        request.side_effect = self._hosted_responder()
+
+        await self._list_shifts_as(tools, "Bearer token-a")
+        await self._list_shifts_as(tools, "Bearer token-a")
+        assert self._lookup_call_count(request) == 3
+
+        await self._list_shifts_as(tools, "Bearer token-b")
+        assert self._lookup_call_count(request) == 6
+
+    async def test_hosted_lookup_without_credential_is_not_cached(self):
+        tools, request = self._register_hosted()
+        request.side_effect = self._hosted_responder()
+
+        await self._list_shifts_as(tools, "")
+        await self._list_shifts_as(tools, "")
+        assert self._lookup_call_count(request) == 6
+
+    async def test_lookup_maps_returned_to_callers_are_copies(self):
+        """Users merged in from one call's shifts stay out of the cache."""
+        tools, request = self._register()
+
+        def responder(method, url, params=None, **_):
+            if url == "/v1/users":
+                return self._ok(
+                    {
+                        "data": [{"id": "1", "type": "users", "attributes": {"full_name": "A"}}],
+                        "meta": {"total_pages": 1},
+                    }
+                )
+            if url in ("/v1/schedules", "/v1/teams"):
+                return self._ok({"data": [], "meta": {"total_pages": 1}})
+            if url == "/v1/shifts":
+                return self._ok(
+                    {
+                        "data": [
+                            {
+                                "id": "s1",
+                                "attributes": {
+                                    "schedule_id": "sch",
+                                    "starts_at": "2026-02-10T00:00:00Z",
+                                    "ends_at": "2026-02-10T08:00:00Z",
+                                },
+                                "relationships": {"user": {"data": {"id": "2"}}},
+                            }
+                        ],
+                        "included": [
+                            {"id": "2", "type": "users", "attributes": {"full_name": "B"}}
+                        ],
+                        "meta": {"total_pages": 1},
+                    }
+                )
+            if url == "/v1/schedules/sch/schedule_rotations":
+                return self._ok({"data": [], "meta": {"total_pages": 1}})
+            raise AssertionError(f"unexpected call: {url}")
+
+        request.side_effect = responder
+        await tools["list_shifts"](from_date="2026-02-09T00:00:00Z", to_date="2026-02-12T00:00:00Z")
+
+        result = await tools["create_override_recommendation"](
+            schedule_id="sch",
+            original_user_id=2,
+            start_date="2026-02-09",
+            end_date="2026-02-12",
+        )
+        assert result["original_user"]["name"] == "Unknown"
 
 
 @pytest.mark.unit
