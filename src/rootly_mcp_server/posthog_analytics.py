@@ -31,7 +31,12 @@ from starlette.middleware import Middleware as ASGIMiddleware
 
 from . import __version__
 from .exceptions import GUIDED_ERROR_TYPE_NAMES, is_guided_exception, is_tool_error_result
-from .posthog_sessions import current_session_id, request_headers
+from .posthog_sessions import (
+    SOURCE_PROPERTY,
+    current_session_id,
+    request_headers,
+    request_source,
+)
 from .telemetry_scrubber import redact_telemetry_text, scrub_posthog_mcp_event
 from .transport import get_hosted_authenticated_user
 
@@ -398,6 +403,9 @@ def prepare_posthog_mcp_event(event: Any) -> Any:
     properties = enriched.get("properties")
     if session_id and isinstance(properties, dict):
         properties["$session_id"] = session_id
+    source = request_source()
+    if source and isinstance(properties, dict):
+        properties[SOURCE_PROPERTY] = source
     return scrub_posthog_mcp_event(enriched)
 
 
@@ -504,6 +512,9 @@ class PostHogNestedToolCallMiddleware(MCPMiddleware):
                 PARENT_TOOL_PROPERTY: parent,
                 "$mcp_server_version": __version__,
             }
+            source = request_source()
+            if source:
+                properties[SOURCE_PROPERTY] = source
             server = getattr(context.fastmcp_context, "fastmcp", None)
             if server is not None:
                 properties["$mcp_server_name"] = server.name
