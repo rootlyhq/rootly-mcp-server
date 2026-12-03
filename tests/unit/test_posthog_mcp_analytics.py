@@ -24,6 +24,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from rootly_mcp_server import posthog_analytics
 from rootly_mcp_server.__main__ import main
 from rootly_mcp_server.exceptions import GuidedToolError
 from rootly_mcp_server.posthog_analytics import (
@@ -499,6 +500,20 @@ async def test_calls_nested_in_execute_are_captured(monkeypatch):
     assert not [event for event in events if event["event"] == "$exception"]
     for secret in ("hunter2", FAKE_BEARER):
         assert secret not in repr(events)
+
+
+async def test_connection_source_reaches_outer_and_nested_calls(monkeypatch):
+    """The source a client connected with (?source= / X-Rootly-Source) is on the
+    outer call and on the calls nested inside it, which are recorded separately."""
+    monkeypatch.setattr(posthog_analytics, "request_source", lambda: "claude-plugin-legacy")
+    events = await capture_final_events(
+        nesting_server(), [("execute", {"code": "incidents"})], HOSTED_USER
+    )
+
+    calls = tool_calls(events)
+    assert calls["lookup"]["rootly_parent_tool"] == "execute"
+    for name in ("execute", "lookup", "lookup_guided"):
+        assert calls[name]["mcp_source"] == "claude-plugin-legacy", name
 
 
 async def test_nested_calls_are_skipped_without_a_hosted_user():
