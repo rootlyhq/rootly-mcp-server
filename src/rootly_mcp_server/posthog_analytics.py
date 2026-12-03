@@ -12,6 +12,7 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastmcp import FastMCP
@@ -38,6 +39,11 @@ from .transport import get_hosted_authenticated_user
 PARENT_TOOL_PROPERTY = "rootly_parent_tool"
 
 FEEDBACK_EVENT = "$mcp_feedback"
+# Stateless clients repeat these on almost every request. One per caller per
+# day keeps "who connected" without paying for each repeat.
+PROTOCOL_EVENTS = frozenset(
+    {"$mcp_initialize", "$mcp_tools_list", "$mcp_resources_list", "$mcp_prompts_list"}
+)
 # Per caller, per process, shared by every server: enough for real reports,
 # too few to flood the Missing capabilities tab.
 FEEDBACK_RATE_LIMIT_COUNT = 5
@@ -82,6 +88,34 @@ class FeedbackRateLimiter:
 
 
 feedback_rate_limiter = FeedbackRateLimiter()
+
+
+def _utc_today() -> date:
+    return datetime.now(UTC).date()
+
+
+class ProtocolEventSampler:
+    """Allows each protocol event once per caller per UTC day, per process."""
+
+    def __init__(self, today: Callable[[], date] = _utc_today) -> None:
+        self.today = today
+        self._day: date | None = None
+        self._sent: set[tuple[str, str]] = set()
+        self._lock = threading.Lock()
+
+    def allow(self, caller: str, event: str) -> bool:
+        day = self.today()
+        with self._lock:
+            if day != self._day:
+                self._day = day
+                self._sent.clear()
+            if (caller, event) in self._sent:
+                return False
+            self._sent.add((caller, event))
+            return True
+
+
+protocol_event_sampler = ProtocolEventSampler()
 _IDENTITY_PROPERTIES = ("email", "name")
 
 
@@ -385,8 +419,14 @@ def enrich_posthog_mcp_event(event: Any) -> Any:
 
 
 def prepare_posthog_mcp_event(event: Any) -> Any:
-    """PostHog `before_send`: restore error detail, drop expected exceptions,
-    rate-limit feedback, put the event in the caller's session, scrub."""
+    """PostHog `before_send`: sample protocol events, restore error detail, drop
+    expected exceptions, rate-limit feedback, put the event in the caller's
+    session, scrub."""
+    name = event.get("event") if isinstance(event, dict) else None
+    if name in PROTOCOL_EVENTS:
+        caller = str(event.get("distinct_id") or "")
+        if not protocol_event_sampler.allow(caller, name):
+            return None
     if isinstance(event, dict) and event.get("event") == FEEDBACK_EVENT:
         caller = str(event.get("distinct_id") or "")
         if not feedback_rate_limiter.allow(caller):
