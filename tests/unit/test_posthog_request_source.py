@@ -59,3 +59,102 @@ def test_event_without_source_has_no_property(monkeypatch):
 
 def test_sessions_module_exports_property_name():
     assert posthog_sessions.SOURCE_PROPERTY == "mcp_source"
+
+
+async def test_source_reaches_events_over_real_http(monkeypatch):
+    """End to end: a client connecting with ?source= gets mcp_source on its
+    initialize, tools/list and tools/call events, and concurrent callers with a
+    different or no source are not mixed up."""
+    import asyncio
+    import logging
+    import socket
+    from unittest.mock import patch
+
+    import fastmcp
+    import httpx2
+    import uvicorn
+    from fastmcp import FastMCP
+    from posthog import Posthog
+
+    from rootly_mcp_server import __main__ as main_module
+    from rootly_mcp_server.__main__ import build_dual_http_app
+    from rootly_mcp_server.posthog_analytics import (
+        maybe_enable_posthog_mcp_analytics,
+        posthog_session_middleware,
+    )
+
+    monkeypatch.setattr(fastmcp.settings, "json_response", True)
+    monkeypatch.setattr(main_module, "streamable_http_stateless_enabled", lambda **_: True)
+    server = FastMCP("test")
+
+    @server.tool
+    def ping() -> str:
+        return "pong"
+
+    client = Posthog("phc_test", send=False)
+    captured: list[tuple[str, dict]] = []
+    with patch.object(
+        client, "capture", side_effect=lambda event, **kw: captured.append((event, kw))
+    ):
+        maybe_enable_posthog_mcp_analytics(server, client, logging.getLogger("test"))
+        app = build_dual_http_app(server, middleware=posthog_session_middleware(client))
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        http_server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+        serving = asyncio.create_task(http_server.serve(sockets=[sock]))
+        try:
+            while not http_server.started:
+                await asyncio.sleep(0.05)
+            headers = {
+                "accept": "application/json, text/event-stream",
+                "content-type": "application/json",
+                "mcp-protocol-version": "2025-06-18",
+                "connection": "close",
+            }
+
+            async def post(path: str, body: dict) -> None:
+                async with httpx2.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=10) as c:
+                    response = await c.post(path, json=body, headers=headers)
+                assert response.status_code < 400, response.text
+
+            tagged = "/mcp?source=claude-plugin-legacy"
+            init = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "t", "version": "0"},
+            }
+            await post(tagged, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init})
+            await post(tagged, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+            await post(tagged, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            call = {"name": "ping", "arguments": {}}
+            await post(tagged, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": call})
+            tagged_events = len(captured)
+
+            paths = ["/mcp?source=other-src" if i % 2 else "/mcp" for i in range(6)]
+            await asyncio.gather(
+                *[
+                    post(
+                        path,
+                        {"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call", "params": call},
+                    )
+                    for i, path in enumerate(paths)
+                ]
+            )
+            await asyncio.sleep(0.3)
+        finally:
+            http_server.should_exit = True
+            await serving
+
+    sources = {
+        event: kw["properties"].get(SOURCE_PROPERTY) for event, kw in captured[:tagged_events]
+    }
+    for event in ("$mcp_initialize", "$mcp_tools_list", "$mcp_tool_call"):
+        assert sources.get(event) == "claude-plugin-legacy", (event, sources)
+
+    later = [
+        kw["properties"].get(SOURCE_PROPERTY)
+        for event, kw in captured[tagged_events:]
+        if event == "$mcp_tool_call"
+    ]
+    assert sorted(later, key=str) == sorted(["other-src"] * 3 + [None] * 3, key=str)
