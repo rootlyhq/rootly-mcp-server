@@ -429,7 +429,7 @@ async def test_flat_writable_alert_attribute_is_still_repaired(server, sent):
     }
 
 
-@pytest.mark.parametrize("tool", ["resolve_alert", "acknowledge_alert"])
+@pytest.mark.parametrize("tool", ["resolve_alert", "acknowledge_alert", "escalate_alert"])
 async def test_alert_status_actions_can_still_post_without_a_body(server, sent, tool):
     registered = await server.get_tool(tool)
     assert registered.annotations is not None
@@ -442,6 +442,40 @@ async def test_alert_status_actions_can_still_post_without_a_body(server, sent, 
     assert any(req.method == "POST" for req in sent)
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param(
+            {"escalation_policy_id": "ep-1", "escalation_policy_level": 2},
+            id="flat-attributes",
+        ),
+        pytest.param(
+            {
+                "data": {
+                    "type": "alerts",
+                    "attributes": {"escalation_policy_id": "ep-1", "escalation_policy_level": 2},
+                }
+            },
+            id="json-api-body",
+        ),
+    ],
+)
+async def test_escalate_alert_sends_the_target_policy_and_level(server, sent, arguments):
+    # Escalating to another team's policy is the reason to use this over
+    # acknowledge/resolve, so the target has to reach the API in data.attributes.
+    result = await _call(server, "escalate_alert", {"id": INCIDENT_ID, **arguments})
+
+    assert not result.is_error, _text(result)
+    request = next(req for req in sent if req.method == "POST")
+    assert request.url.path == f"/v1/alerts/{INCIDENT_ID}/escalate"
+    assert json.loads(request.content) == {
+        "data": {
+            "type": "alerts",
+            "attributes": {"escalation_policy_id": "ep-1", "escalation_policy_level": 2},
+        }
+    }
+
+
 def test_alert_status_actions_are_not_exposed_when_writes_are_disabled(monkeypatch):
     monkeypatch.setenv("ROOTLY_API_TOKEN", "test-token")
     readonly = create_rootly_mcp_server(
@@ -451,6 +485,7 @@ def test_alert_status_actions_are_not_exposed_when_writes_are_disabled(monkeypat
 
     assert "resolve_alert" not in tools
     assert "acknowledge_alert" not in tools
+    assert "escalate_alert" not in tools
 
 
 async def test_task_settings_beside_task_params_move_into_it(server, sent):
