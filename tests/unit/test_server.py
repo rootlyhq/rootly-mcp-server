@@ -1619,7 +1619,11 @@ class TestOAuthProtectedResourceRoute:
             server = create_rootly_mcp_server(hosted=True)
 
         app = server.http_app(path="/mcp")
-        with TestClient(app, base_url="https://mcp.example.com") as client:
+        # Pin the module-level URL so a developer's ROOTLY_MCP_SERVER_URL can't leak in.
+        with (
+            patch("rootly_mcp_server.utils._MCP_SERVER_URL", "https://mcp.example.com"),
+            TestClient(app, base_url="https://mcp.example.com") as client,
+        ):
             for suffix in ("/mcp", "/mcp-codemode", "/sse"):
                 resp = client.get(OAUTH_PROTECTED_RESOURCE_PATH + suffix)
                 assert resp.status_code == 404, suffix
