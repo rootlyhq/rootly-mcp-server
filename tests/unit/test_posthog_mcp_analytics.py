@@ -7,7 +7,7 @@ that would bypass `scrub_posthog_mcp_event` fails here instead of leaking.
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
@@ -29,6 +29,7 @@ from rootly_mcp_server.__main__ import main
 from rootly_mcp_server.exceptions import GuidedToolError
 from rootly_mcp_server.posthog_analytics import (
     CallableMiddlewareAdapter,
+    ProtocolEventSampler,
     build_posthog_client,
     identify,
     maybe_enable_posthog_mcp_analytics,
@@ -42,6 +43,12 @@ from rootly_mcp_server.server import (
     LegacyContextArgumentMiddleware,
     ToolUsageLoggingMiddleware,
 )
+
+
+@pytest.fixture(autouse=True)
+def fresh_protocol_event_sampler(monkeypatch):
+    monkeypatch.setattr(posthog_analytics, "protocol_event_sampler", ProtocolEventSampler())
+
 
 # Fake credentials, split so secret scanners do not flag the fixtures.
 # The bearer value is one the SDK's own sanitizer lets through, so only our
@@ -366,7 +373,11 @@ def hour_session_ids(user_id: str, *moments: datetime) -> set[str]:
 
 
 async def capture_final_events(
-    server: FastMCP, calls: list[tuple[str, dict[str, Any]]], user: dict[str, str] | None
+    server: FastMCP,
+    calls: list[tuple[str, dict[str, Any]]],
+    user: dict[str, str] | None,
+    *,
+    list_first: bool = False,
 ) -> list[dict[str, Any]]:
     """Call tools through the real pipeline; return every event as it would be sent."""
     client = new_posthog_client("phc_test", send=False)
@@ -392,11 +403,66 @@ async def capture_final_events(
     ):
         maybe_enable_posthog_mcp_analytics(server, client, logging.getLogger(__name__))
         async with Client(server) as mcp_client:
+            if list_first:
+                await mcp_client.list_tools()
+                await mcp_client.list_tools()
             for name, arguments in calls:
                 await mcp_client.call_tool(name, arguments, raise_on_error=False)
         await asyncio.sleep(0.2)
         client.flush()
     return captured
+
+
+@pytest.mark.parametrize(
+    "event_name",
+    ["$mcp_initialize", "$mcp_tools_list", "$mcp_resources_list", "$mcp_prompts_list"],
+)
+def test_protocol_events_are_sent_once_per_caller_per_day(event_name):
+    first = {"event": event_name, "distinct_id": "4242", "properties": {}}
+    repeat = {"event": event_name, "distinct_id": "4242", "properties": {}}
+
+    assert prepare_posthog_mcp_event(first) is not None
+    assert prepare_posthog_mcp_event(repeat) is None
+
+
+def test_protocol_event_sampler_keys_on_caller_event_and_day():
+    today = [date(2026, 12, 1)]
+    sampler = ProtocolEventSampler(today=lambda: today[0])
+
+    assert sampler.allow("4242", "$mcp_tools_list")
+    assert not sampler.allow("4242", "$mcp_tools_list")
+    assert sampler.allow("4242", "$mcp_initialize")
+    assert sampler.allow("7", "$mcp_tools_list")
+
+    today[0] = date(2026, 12, 2)
+
+    assert sampler.allow("4242", "$mcp_tools_list")
+
+
+def test_tool_calls_are_never_sampled():
+    call = {"event": "$mcp_tool_call", "distinct_id": "4242", "properties": {}}
+
+    assert prepare_posthog_mcp_event(dict(call)) is not None
+    assert prepare_posthog_mcp_event(dict(call)) is not None
+
+
+async def test_repeated_listing_reaches_posthog_once():
+    server = FastMCP("Rootly")
+
+    @server.tool
+    def lookup(value: int) -> int:
+        return value
+
+    events = await capture_final_events(
+        server,
+        [("lookup", {"value": 1}), ("lookup", {"value": 2})],
+        HOSTED_USER,
+        list_first=True,
+    )
+    names = [event["event"] for event in events]
+
+    assert names.count("$mcp_tools_list") == 1
+    assert names.count("$mcp_tool_call") == 2
 
 
 def tool_calls(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
