@@ -479,10 +479,10 @@ Hosted deployments send MCP telemetry to PostHog only. Setting
 and hosted users identified by Rootly user ID only. Without the token (the
 default for local and self-hosted installs) nothing is sent. Protocol
 handshake and listing events (`$mcp_initialize`, `$mcp_tools_list`,
-`$mcp_resources_list`, `$mcp_prompts_list`) are sent once per caller per UTC
-day per server process: stateless clients repeat them on almost every request,
-so one a day keeps who connected without the repeats. Tool calls are never
-sampled.
+`$mcp_resources_list`, `$mcp_prompts_list`) are sent once per caller and
+organization per UTC day in each server process. The server uses the event's
+timestamp to determine its day, so activity shortly before midnight counts on
+the day it occurred. Tool calls are never sampled.
 
 Failed calls carry the real exception type, the upstream HTTP status and an
 `mcp_error_expected` flag. Expected failures (guided errors and Rootly API

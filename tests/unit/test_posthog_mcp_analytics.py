@@ -439,6 +439,48 @@ def test_protocol_event_sampler_keys_on_caller_event_and_day():
     assert sampler.allow("4242", "$mcp_tools_list")
 
 
+def test_protocol_sampling_uses_the_event_day_across_midnight(monkeypatch):
+    capture_day = [date(2026, 12, 1)]
+    sampler = ProtocolEventSampler(today=lambda: capture_day[0])
+    monkeypatch.setattr(posthog_analytics, "protocol_event_sampler", sampler)
+
+    def listing(timestamp):
+        return prepare_posthog_mcp_event(
+            {
+                "event": "$mcp_tools_list",
+                "distinct_id": "4242",
+                "timestamp": timestamp,
+                "properties": {},
+            }
+        )
+
+    before_midnight = datetime(2026, 12, 1, 23, 59, tzinfo=UTC)
+    after_midnight = datetime(2026, 12, 2, 0, 1, tzinfo=UTC)
+    assert listing(before_midnight) is not None
+
+    capture_day[0] = date(2026, 12, 2)
+    assert listing(before_midnight) is None
+    assert listing(after_midnight) is not None
+    assert listing(before_midnight) is None
+    assert listing(after_midnight) is None
+
+
+def test_protocol_sampling_keeps_organizations_separate():
+    def listing(organization):
+        return prepare_posthog_mcp_event(
+            {
+                "event": "$mcp_tools_list",
+                "distinct_id": "4242",
+                "properties": {"$groups": {"organization": organization}},
+            }
+        )
+
+    assert listing("org-a") is not None
+    assert listing("org-b") is not None
+    assert listing("org-a") is None
+    assert listing("org-b") is None
+
+
 def test_tool_calls_are_never_sampled():
     call = {"event": "$mcp_tool_call", "distinct_id": "4242", "properties": {}}
 
