@@ -1602,8 +1602,35 @@ class TestOAuthProtectedResourceRoute:
             routes = server._get_additional_http_routes()
             route_paths = [getattr(r, "path", None) for r in routes]
             assert OAUTH_PROTECTED_RESOURCE_PATH in route_paths
-            # RFC 9728 §5: path-suffixed variant
+            # Path-suffixed variant is registered only to return 404 (RFC 9728 §3.3)
             assert OAUTH_PROTECTED_RESOURCE_PATH + "/{path:path}" in route_paths
+
+    def test_path_suffixed_oauth_metadata_returns_404(self, mock_httpx_client):
+        """Path-aware metadata 404s; root document still names the origin resource."""
+        from starlette.testclient import TestClient
+
+        with patch("rootly_mcp_server.server._load_swagger_spec") as mock_load_spec:
+            mock_load_spec.return_value = {
+                "openapi": "3.0.0",
+                "info": {"title": "Test API", "version": "1.0.0"},
+                "paths": {},
+                "components": {"schemas": {}},
+            }
+            server = create_rootly_mcp_server(hosted=True)
+
+        app = server.http_app(path="/mcp")
+        # Pin the module-level URL so a developer's ROOTLY_MCP_SERVER_URL can't leak in.
+        with (
+            patch("rootly_mcp_server.utils._MCP_SERVER_URL", "https://mcp.example.com"),
+            TestClient(app, base_url="https://mcp.example.com") as client,
+        ):
+            for suffix in ("/mcp", "/mcp-codemode", "/sse"):
+                resp = client.get(OAUTH_PROTECTED_RESOURCE_PATH + suffix)
+                assert resp.status_code == 404, suffix
+
+            root = client.get(OAUTH_PROTECTED_RESOURCE_PATH)
+            assert root.status_code == 200
+            assert root.json()["resource"] == "https://mcp.example.com"
 
     def test_oauth_route_not_registered_in_non_hosted_mode(self, mock_httpx_client):
         """In non-hosted mode, /.well-known/oauth-protected-resource route is NOT registered."""

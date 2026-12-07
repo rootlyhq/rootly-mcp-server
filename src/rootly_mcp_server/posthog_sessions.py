@@ -5,6 +5,7 @@ every call its own `$session_id`.
 """
 
 import hashlib
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
@@ -77,6 +78,34 @@ def request_headers() -> dict[str, str]:
         }
     except Exception:  # nosec B110 - no HTTP request in scope (stdio, tests)
         return {}
+
+
+SOURCE_QUERY_PARAM = "source"
+SOURCE_HEADER = "x-rootly-source"
+SOURCE_PROPERTY = "mcp_source"
+_SOURCE_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+def request_source() -> str | None:
+    """The connection's self-declared source, for analytics only.
+
+    A client config can name where it was installed from, with ``?source=`` on
+    the server URL or an ``X-Rootly-Source`` header (for example the legacy
+    Claude plugin sends ``?source=claude-plugin-legacy``). Anything that is not
+    a short lowercase slug is ignored, so the value is safe to record as-is.
+    """
+    raw = ""
+    try:
+        from fastmcp.server.dependencies import get_http_request
+
+        request = get_http_request()
+        raw = (
+            request.query_params.get(SOURCE_QUERY_PARAM) or request.headers.get(SOURCE_HEADER) or ""
+        )
+    except Exception:  # nosec B110 - no HTTP request in scope (stdio, tests)
+        return None
+    value = raw.strip().lower()
+    return value if _SOURCE_PATTERN.fullmatch(value) else None
 
 
 def current_session_key() -> str | None:

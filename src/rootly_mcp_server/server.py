@@ -1522,11 +1522,15 @@ def create_rootly_mcp_server(
                 headers={"Cache-Control": cache},
             )
 
-        # RFC 9728 §5: clients may request the path-suffixed variant first
-        # (e.g. /.well-known/oauth-protected-resource/mcp for a resource at /mcp).
+        # The path-suffixed variant (e.g. /.well-known/oauth-protected-resource/mcp)
+        # returns 404 on purpose. RFC 9728 §3.3 requires a document served there to
+        # name the endpoint-level resource (https://<host>/mcp), but we publish one
+        # origin-level resource for every transport path. Strict clients reject the
+        # mismatch, so we only serve the root document. The 401 challenge already
+        # points there, and MCP clients fall back to the root URI on 404.
         @mcp.custom_route(OAUTH_PROTECTED_RESOURCE_PATH + "/{path:path}", methods=["GET"])
         async def oauth_protected_resource_suffixed(request):
-            return await _oauth_protected_resource_handler(request)
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
 
         @mcp.custom_route(OAUTH_PROTECTED_RESOURCE_PATH, methods=["GET"])
         async def oauth_protected_resource(request):
