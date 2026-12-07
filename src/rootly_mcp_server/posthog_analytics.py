@@ -12,6 +12,7 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastmcp import FastMCP
@@ -43,6 +44,11 @@ from .transport import get_hosted_authenticated_user
 PARENT_TOOL_PROPERTY = "rootly_parent_tool"
 
 FEEDBACK_EVENT = "$mcp_feedback"
+# Stateless clients repeat these on almost every request. One per caller per
+# day keeps "who connected" without paying for each repeat.
+PROTOCOL_EVENTS = frozenset(
+    {"$mcp_initialize", "$mcp_tools_list", "$mcp_resources_list", "$mcp_prompts_list"}
+)
 # Per caller, per process, shared by every server: enough for real reports,
 # too few to flood the Missing capabilities tab.
 FEEDBACK_RATE_LIMIT_COUNT = 5
@@ -87,6 +93,49 @@ class FeedbackRateLimiter:
 
 
 feedback_rate_limiter = FeedbackRateLimiter()
+
+
+def _utc_today() -> date:
+    return datetime.now(UTC).date()
+
+
+class ProtocolEventSampler:
+    """Allows each protocol event once per caller, organization, and UTC day."""
+
+    def __init__(self, today: Callable[[], date] = _utc_today) -> None:
+        self._today = today
+        self._sent: dict[date, set[tuple[str, str | None, str]]] = {}
+        self._lock = threading.Lock()
+
+    def allow(
+        self,
+        caller: str,
+        event: str,
+        *,
+        organization: str | None = None,
+        day: date | None = None,
+    ) -> bool:
+        key = (caller, organization, event)
+        with self._lock:
+            day = day or self._today()
+            latest_day = max(self._sent, default=day)
+            if (latest_day - day).days > 1:
+                return False
+            if day > latest_day:
+                # Background capture can deliver yesterday's events after midnight.
+                self._sent = {
+                    seen_day: sent
+                    for seen_day, sent in self._sent.items()
+                    if (day - seen_day).days <= 1
+                }
+            sent = self._sent.setdefault(day, set())
+            if key in sent:
+                return False
+            sent.add(key)
+            return True
+
+
+protocol_event_sampler = ProtocolEventSampler()
 _IDENTITY_PROPERTIES = ("email", "name")
 
 
@@ -390,8 +439,28 @@ def enrich_posthog_mcp_event(event: Any) -> Any:
 
 
 def prepare_posthog_mcp_event(event: Any) -> Any:
-    """PostHog `before_send`: restore error detail, drop expected exceptions,
-    rate-limit feedback, put the event in the caller's session, scrub."""
+    """PostHog `before_send`: sample protocol events, restore error detail, drop
+    expected exceptions, rate-limit feedback, put the event in the caller's
+    session, scrub."""
+    name = event.get("event") if isinstance(event, dict) else None
+    if name in PROTOCOL_EVENTS:
+        caller = str(event.get("distinct_id") or "")
+        properties = event.get("properties")
+        groups = properties.get("$groups") if isinstance(properties, Mapping) else None
+        organization = groups.get("organization") if isinstance(groups, Mapping) else None
+        timestamp = event.get("timestamp")
+        day = None
+        if isinstance(timestamp, datetime):
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=UTC)
+            day = timestamp.astimezone(UTC).date()
+        if not protocol_event_sampler.allow(
+            caller,
+            name,
+            organization=str(organization) if organization is not None else None,
+            day=day,
+        ):
+            return None
     if isinstance(event, dict) and event.get("event") == FEEDBACK_EVENT:
         caller = str(event.get("distinct_id") or "")
         if not feedback_rate_limiter.allow(caller):
