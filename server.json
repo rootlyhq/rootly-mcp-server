@@ -11,15 +11,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://mcp.rootly.com/mcp",
-      "headers": [
-        {
-          "name": "Authorization",
-          "description": "Bearer token for Rootly API (format: Bearer <YOUR_ROOTLY_API_TOKEN>)",
-          "isRequired": true,
-          "isSecret": true
-        }
-      ]
+      "url": "https://mcp.rootly.com/mcp"
     }
   ],
   "packages": [

@@ -75,3 +75,18 @@ description holds the release notes. Merging that PR tags the release, creates
 the GitHub Release with those notes and publishes the package to PyPI. Release
 notes live only on [GitHub Releases](https://github.com/rootlyhq/rootly-mcp-server/releases);
 `CHANGELOG.md` is frozen at 3.0.0. Don't bump versions by hand.
+
+After PyPI serves the version in `server.json`, publish the matching release
+to the [MCP Registry](https://registry.modelcontextprotocol.io/?q=com.rootly%2Fmcp-server).
+Use the official `mcp-publisher` CLI and load the Ed25519 key for the existing
+`rootly.com` DNS proof into `MCP_PRIVATE_KEY` through the secret manager.
+
+```sh
+mcp-publisher validate server.json
+mcp-publisher login dns --domain rootly.com
+mcp-publisher publish server.json
+mcp-publisher logout
+```
+
+Confirm that the [latest registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/com.rootly%2Fmcp-server/versions/latest)
+matches the release and advertises the hosted Streamable HTTP endpoint.
