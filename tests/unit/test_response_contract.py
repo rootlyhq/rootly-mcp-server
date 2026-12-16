@@ -111,6 +111,7 @@ from rootly_mcp_server.tools import (  # noqa: E402
     register_investigation_tools,
     register_oncall_tools,
     register_resource_handlers,
+    register_retrospective_document_tools,
 )
 from rootly_mcp_server.transport import AuthenticatedHTTPXClient  # noqa: E402
 
@@ -391,7 +392,7 @@ def _response_schema(method: str, template: str, includes: Iterable[str] = ()) -
         override = RESPONSE_SCHEMA_OVERRIDES.get((method, template, include))
         if override:
             return {"$ref": f"#/components/schemas/{override[0]}"}
-    operation = RAW_SPEC["paths"][template].get(method.lower()) or {}
+    operation = (RAW_SPEC["paths"].get(template) or {}).get(method.lower()) or {}
     for status, response in sorted((operation.get("responses") or {}).items()):
         if not str(status).startswith("2"):
             continue
@@ -913,6 +914,10 @@ def _fixture_body(
     base = request_contract._stub_response(request, template).json()
     schema = _response_schema(request.method, template, shape.includes)
     if schema is None:
+        if request_contract._unpublished_operation(request.method, request.url.path):
+            # Outside the published spec on purpose: no schema to build from or
+            # check against, so the stub body is served as it is.
+            return base, []
         return base, [f"no 2xx JSON response schema for {request.method} {template}"]
     where = Where(request.method, template)
     body = _conform(base, schema, mode, where)
@@ -986,6 +991,12 @@ def _build_tools(run: ResponseRun) -> dict[str, Any]:
         mcp=mcp, make_authenticated_request=make_authenticated_request, mcp_error=mcp_error
     )
     register_investigation_tools(
+        mcp=mcp,
+        make_authenticated_request=make_authenticated_request,
+        mcp_error=mcp_error,
+        enable_write_tools=True,
+    )
+    register_retrospective_document_tools(
         mcp=mcp,
         make_authenticated_request=make_authenticated_request,
         mcp_error=mcp_error,

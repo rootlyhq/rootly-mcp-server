@@ -59,6 +59,7 @@ from rootly_mcp_server.tools import (
     register_investigation_tools,
     register_oncall_tools,
     register_resource_handlers,
+    register_retrospective_document_tools,
 )
 from rootly_mcp_server.transport import AuthenticatedHTTPXClient
 
@@ -125,6 +126,22 @@ SPEC_GAPS: dict[tuple[str, str, str, str], str] = {
     ("GET", "/v1/schedules/{id}/shifts", "param", "include"): (
         "Honoured upstream (SchedulesController#shifts renders include: params[:include]) "
         "but undeclared in swagger"
+    ),
+}
+
+# Operations the API serves but leaves out of the published spec on purpose.
+# Keys are (METHOD, path template). Nothing about such a request can be checked
+# here -- not its path, its parameters or its body -- so every entry needs a
+# reason and a unit test of its own that pins the request.
+UNPUBLISHED_OPERATIONS: dict[tuple[str, str], str] = {
+    ("GET", "/v1/post_mortems/{id}/document"): (
+        "Retrospective document read: behind feature flags and kept out of swagger "
+        "until release (rootlyhq/rootly docs/retrospective-tiptap-replacement.md, "
+        "'Document API'). Pinned by tests/unit/test_retrospective_document.py"
+    ),
+    ("PATCH", "/v1/post_mortems/{id}/document"): (
+        "Retrospective document edit: same endpoint, same reason. Pinned by "
+        "tests/unit/test_retrospective_document.py"
     ),
 }
 
@@ -364,6 +381,21 @@ def _investigation() -> dict:
     }
 
 
+def _retrospective_document() -> dict:
+    return {
+        "id": "pm-1",
+        "type": "incident_post_mortem_documents",
+        "attributes": {
+            "format": "html",
+            "format_version": 1,
+            "content": "<p>Summary</p>",
+            "version": "checksum-1",
+            "editable": True,
+            "protected": [],
+        },
+    }
+
+
 def _user(user_id: str, name: str) -> dict:
     return {
         "id": user_id,
@@ -392,6 +424,9 @@ def _stub_response(request: httpx2.Request, template: str | None) -> httpx2.Resp
     params = request.url.params
     now = datetime.now(UTC)
     body: dict[str, Any]
+
+    if path.endswith("/document") and _unpublished_operation(method, path):
+        return httpx2.Response(200, json={"data": _retrospective_document()})
 
     if method in {"POST", "PUT", "PATCH"}:
         return httpx2.Response(200, json={"data": _incident()})
@@ -655,6 +690,12 @@ def _build_tools(records: list[RecordedRequest], errors: list[str]) -> dict[str,
         mcp_error=mcp_error,
         enable_write_tools=True,
     )
+    register_retrospective_document_tools(
+        mcp=mcp,
+        make_authenticated_request=make_authenticated_request,
+        mcp_error=mcp_error,
+        enable_write_tools=True,
+    )
     return mcp.tools
 
 
@@ -903,6 +944,22 @@ SCENARIOS: list[tuple[str, str, dict[str, Any]] | tuple[str, str, dict[str, Any]
     ),
     ("start_investigation", "start_investigation", {"alert_id": "alert-1", "rerun": True}),
     ("cancel_investigation", "cancel_investigation", {"investigation_id": INVESTIGATION_UUID}),
+    # retrospective_documents.py
+    (
+        "get_retrospective_document/by_incident",
+        "get_retrospective_document",
+        {"incident_id": f"INC-{SEQUENTIAL_ID}"},
+    ),
+    (
+        "update_retrospective/targeted_edit",
+        "update_retrospective",
+        {
+            "retrospective_id": "pm-1",
+            "expected_version": "checksum-1",
+            "idempotency_key": "contract-key-1",
+            "content_updates": [{"old_str": "<p>Summary</p>", "new_str": "<p>Done</p>"}],
+        },
+    ),
     # resources.py
     (
         "resource:incident",
@@ -969,10 +1026,20 @@ def scenario_runs() -> dict[str, ScenarioRun]:
 # --------------------------------------------------------------------------- #
 
 
+def _unpublished_operation(method: str, path: str) -> tuple[str, str] | None:
+    for operation in UNPUBLISHED_OPERATIONS:
+        pattern = "^" + re.sub(r"\\\{[^/]+?\\\}", "[^/]+", re.escape(operation[1])) + "$"
+        if operation[0] == method and re.match(pattern, path):
+            return operation
+    return None
+
+
 def _is_spec_gap(key: tuple[str, str, str, str]) -> bool:
     method, template, kind, name = key
     if key in SPEC_GAPS:
         return True
+    if kind == "path":
+        return _unpublished_operation(method, name) is not None
     if kind == "param" and name.startswith("fields["):
         return (method, "*", "param", "fields[*]") in SPEC_GAPS
     return False
@@ -1095,6 +1162,10 @@ def test_every_spec_gap_is_exercised(scenario_runs: dict[str, ScenarioRun]) -> N
 
     stale = sorted("|".join(gap) for gap in SPEC_GAPS if not any(_covers(gap, k) for k in raw))
     assert not stale, f"SPEC_GAPS entries no scenario request needs: {stale}"
+
+    used = {_unpublished_operation(k[0], k[3]) for k in raw if k[2] == "path"}
+    unused = sorted(" ".join(op) for op in UNPUBLISHED_OPERATIONS if op not in used)
+    assert not unused, f"UNPUBLISHED_OPERATIONS entries no scenario request needs: {unused}"
 
 
 @pytest.mark.unit

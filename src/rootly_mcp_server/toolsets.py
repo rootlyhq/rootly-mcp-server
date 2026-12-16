@@ -208,6 +208,8 @@ CURATED_TOOLSETS: dict[str, str] = {
     "find_related_incidents": "incidents",
     "suggest_solutions": "incidents",
     "get_incident_retrospective": "incidents",
+    "get_retrospective_document": "incidents",
+    "update_retrospective": "incidents",
     "get_incident_meeting_transcripts": "incidents",
     "list_incident_post_mortems": "incidents",
     "list_incident_roles": "incidents",

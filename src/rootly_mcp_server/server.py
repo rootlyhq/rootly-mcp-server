@@ -44,6 +44,7 @@ from .tools.incidents import (
 from .tools.investigations import register_investigation_tools
 from .tools.oncall import register_oncall_tools
 from .tools.resources import register_resource_handlers
+from .tools.retrospective_documents import register_retrospective_document_tools
 from .tools.workflow_tasks import register_workflow_task_tools
 from .transport import upstream_client
 from .utils import (
@@ -1748,6 +1749,13 @@ def create_rootly_mcp_server(
     register_workflow_task_tools(mcp, union_variants.get("task_type", {}))
 
     register_investigation_tools(
+        mcp=mcp,
+        make_authenticated_request=make_authenticated_request,
+        mcp_error=MCPError,
+        enable_write_tools=enable_write_tools,
+    )
+
+    register_retrospective_document_tools(
         mcp=mcp,
         make_authenticated_request=make_authenticated_request,
         mcp_error=MCPError,
