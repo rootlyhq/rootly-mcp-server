@@ -136,7 +136,8 @@ def _provider_tool_inventory(
 
 
 # POST operations that change or act on existing state rather than only adding
-# a record: an override deletes the overrides it overlaps, a workflow run
+# a record: an override deletes the overrides it overlaps, escalating an alert
+# pages the responders at the next or chosen escalation level, a workflow run
 # executes the workflow's tasks (messages, tickets, incident changes), an AI
 # automation run executes the automation's prompt with its allowed tools, and a
 # rotated webhook secret stops the old one working immediately.
@@ -144,6 +145,7 @@ _DESTRUCTIVE_CREATE_OPERATIONS = frozenset(
     {
         "acknowledge_alert",
         "resolve_alert",
+        "escalate_alert",
         "create_override_shift",
         "create_workflow_run",
         "run_ai_automation",
