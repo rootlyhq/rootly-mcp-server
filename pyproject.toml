@@ -94,6 +94,9 @@ allow-direct-references = true
 rootly-mcp-server = "rootly_mcp_server.__main__:main"
 
 [project.optional-dependencies]
+events = [
+    "fastmcp-events==4.2.7",  # MCP events extension (SEP-3415, experimental); keep equal to the fastmcp pin
+]
 dev = [
     "black>=26.10.1",
     "isort>=5.0.0",
@@ -105,6 +108,7 @@ dev = [
 
 [dependency-groups]
 dev = [
+    "fastmcp-events==4.2.7", # Experimental MCP events extension; opt-in at runtime, tested in CI
     "pyright>=1.1.411",
     "ruff>=0.7.3",
     "pytest>=9.0.3",

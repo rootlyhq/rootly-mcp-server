@@ -31,6 +31,7 @@ class EnvVars:
     HOSTED = "ROOTLY_HOSTED"
     HOSTED_TOOL_PROFILE = "ROOTLY_MCP_HOSTED_TOOL_PROFILE"
     ENABLE_WRITE_TOOLS = "ROOTLY_MCP_ENABLE_WRITE_TOOLS"
+    ENABLE_EVENTS = "ROOTLY_MCP_ENABLE_EVENTS"
     ENABLED_TOOLS = "ROOTLY_MCP_ENABLED_TOOLS"
     TRANSPORT = "ROOTLY_TRANSPORT"
     ALLOWED_PATHS = "ROOTLY_ALLOWED_PATHS"
@@ -199,6 +200,12 @@ def write_tools_enabled_from_env(default: bool = False) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def events_enabled_from_env() -> bool:
+    """Return whether the experimental MCP events extension should be served."""
+    raw = os.getenv(EnvVars.ENABLE_EVENTS)
+    return raw is not None and raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 def resolve_write_tools_enabled(flag: bool | None) -> bool:
