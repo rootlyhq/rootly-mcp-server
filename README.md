@@ -483,7 +483,7 @@ It adds one event type, `investigation.finished`, which fires when an investigat
 
 Local servers offer poll and push delivery. Hosted servers offer poll only. Events are off by default and are not offered in Code Mode. The published Docker image does not include the `events` extra, so build your own image with `uv sync --extra events` if you want them there.
 
-An investigation that finishes before you subscribe is not replayed, so after subscribing to a specific run, call `get_investigation` once to catch one that already finished. Delivery latency is the server's poll interval (about 30 seconds). If more than about 250 investigations finish between polls, the batch is marked truncated. Claude Code needs v2.1.345 or later, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, and a permission mode other than bypass or plan.
+An investigation that finishes before you subscribe is not replayed, so after subscribing to a specific run, call `get_investigation` once to catch one that already finished. Delivery latency is the server's poll interval (about 30 seconds). Each poll reads up to 250 recent investigations, newest created first, and looks back two hours, so an investigation that runs longer than two hours can be missed. If a poll hits the 250 limit while still inside that window, the batch is marked truncated. Claude Code needs v2.1.345 or later, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, and a permission mode other than bypass or plan.
 
 ### PostHog MCP analytics
 

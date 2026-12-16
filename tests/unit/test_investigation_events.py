@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -20,6 +21,10 @@ from rootly_mcp_server.events.investigations import (
 )
 
 SERVER_NOW = "Wed, 16 Dec 2026 18:00:00 GMT"
+LATER = "Wed, 16 Dec 2026 19:00:00 GMT"
+# What the stub server's Date header says right now: subscribing happens at SERVER_NOW and
+# every later poll an hour after it, unless a test passes its own date.
+_clock = {"date": LATER}
 T1 = "2026-12-16T18:05:00Z"
 T2 = "2026-12-16T18:10:00Z"
 
@@ -30,18 +35,23 @@ class _HTTPError(Exception):
         self.response = Mock(status_code=status_code)
 
 
-def _response(body: dict[str, Any], date: str = SERVER_NOW) -> Mock:
+class _ClockHeaders:
+    def get(self, key: str, default: Any = None) -> Any:
+        return _clock["date"] if key == "date" else default
+
+
+def _response(body: dict[str, Any], date: str | None = None) -> Mock:
     response = Mock()
     response.raise_for_status.return_value = None
     response.json.return_value = body
-    response.headers = {"date": date}
+    response.headers = _ClockHeaders() if date is None else {"date": date}
     return response
 
 
 def _failing_response(status_code: int) -> Mock:
     response = Mock()
     response.raise_for_status.side_effect = _HTTPError(status_code)
-    response.headers = {"date": SERVER_NOW}
+    response.headers = _ClockHeaders()
     return response
 
 
@@ -55,6 +65,7 @@ def _row(investigation_id: str, finished_at: str | None = T1, **attributes: Any)
             "alert_id": "alert-1",
             "incident_id": None,
             "url": f"https://rootly.test/{investigation_id}",
+            "created_at": "2026-12-16T18:00:00Z",
             "started_at": "2026-12-16T18:00:00Z",
             "finished_at": finished_at,
             **attributes,
@@ -71,7 +82,11 @@ def _poll(cursor: str | None = None, **arguments: Any) -> EventPoll:
 
 
 async def _bootstrap(reader: Any, **arguments: Any) -> str:
-    batch = await reader(_poll(None, **arguments))
+    _clock["date"] = SERVER_NOW
+    try:
+        batch = await reader(_poll(None, **arguments))
+    finally:
+        _clock["date"] = LATER
     assert batch.cursor is not None
     return batch.cursor
 
@@ -244,6 +259,257 @@ async def test_rate_limiting_backs_off_without_losing_the_cursor(reader, request
     assert list(batch.events) == []
     assert batch.cursor == cursor
     assert (batch.next_poll_ms or 0) >= 60_000
+
+
+async def test_rate_limiting_on_a_later_page_does_not_advance_the_cursor(reader, request_mock):
+    cursor = await _bootstrap(reader)
+    page_one = _listing(*[_row(f"inv-{i}", T2) for i in range(50)])
+    request_mock.side_effect = [page_one, _failing_response(429)]
+
+    batch = await reader(_poll(cursor))
+
+    assert list(batch.events) == []
+    assert batch.cursor == cursor
+    assert (batch.next_poll_ms or 0) >= 60_000
+
+
+async def test_completions_unread_after_a_later_page_rate_limit_arrive_on_the_retry(
+    reader, request_mock
+):
+    cursor = await _bootstrap(reader)
+    page_one = _listing(*[_row(f"inv-{i}", T2) for i in range(50)])
+    request_mock.side_effect = [page_one, _failing_response(429)]
+    limited = await reader(_poll(cursor))
+    page_two = _listing(_row("older", T1))
+    request_mock.side_effect = [page_one, page_two]
+
+    retry = await reader(_poll(limited.cursor))
+
+    assert "older" in [event.data["investigation_id"] for event in retry.events]
+    assert len(retry.events) == 51
+
+
+async def test_a_completion_on_a_later_page_is_found_behind_a_stale_first_page(
+    reader, request_mock
+):
+    cursor = await _bootstrap(reader)
+    stale = _listing(*[_row(f"old-{i}", "2026-12-16T17:00:00Z") for i in range(50)])
+    request_mock.side_effect = [stale, _listing(_row("late", T1))]
+
+    batch = await reader(_poll(cursor))
+
+    assert [event.data["investigation_id"] for event in batch.events] == ["late"]
+    assert not batch.truncated
+
+
+async def test_a_run_finished_earlier_in_the_subscription_second_is_not_replayed(
+    reader, request_mock
+):
+    # The Date header is truncated to the second, so a run that finished at :00.5 sits
+    # after a cursor taken from a response dated :00.
+    finished_before_subscribing = "2026-12-16T18:00:00.500000Z"
+    request_mock.return_value = _listing(_row("before", finished_before_subscribing))
+    cursor = await _bootstrap(reader)
+
+    batch = await reader(_poll(cursor))
+
+    assert list(batch.events) == []
+
+
+async def test_a_run_finishing_after_subscribing_is_still_delivered(reader, request_mock):
+    request_mock.return_value = _listing(_row("before", "2026-12-16T18:00:00.500000Z"))
+    cursor = await _bootstrap(reader)
+    request_mock.return_value = _listing(
+        _row("after", "2026-12-16T18:00:00.900000Z"),
+        _row("before", "2026-12-16T18:00:00.500000Z"),
+    )
+
+    batch = await reader(_poll(cursor))
+
+    assert [event.data["investigation_id"] for event in batch.events] == ["after"]
+
+
+LONG_AGO = "2026-12-16T10:00:00Z"
+
+
+async def test_an_idle_poll_reads_one_page_once_runs_are_older_than_the_lookback(
+    reader, request_mock
+):
+    cursor = await _bootstrap(reader)
+    old = [_row(f"old-{i}", LONG_AGO, created_at=LONG_AGO) for i in range(50)]
+    request_mock.side_effect = [_listing(*old), _listing(*old)]
+    calls_before = request_mock.await_count
+
+    batch = await reader(_poll(cursor))
+
+    assert list(batch.events) == []
+    assert request_mock.await_count - calls_before == 1
+
+
+async def test_paging_continues_while_a_page_still_holds_runs_inside_the_lookback(
+    reader, request_mock
+):
+    cursor = await _bootstrap(reader)
+    recent_but_stale = [
+        _row(f"s-{i}", "2026-12-16T17:00:00Z", created_at="2026-12-16T17:30:00Z") for i in range(50)
+    ]
+    request_mock.side_effect = [_listing(*recent_but_stale), _listing(_row("late", T1))]
+
+    batch = await reader(_poll(cursor))
+
+    assert [event.data["investigation_id"] for event in batch.events] == ["late"]
+
+
+async def test_a_run_on_a_later_page_finished_in_the_subscription_second_is_not_replayed(
+    reader, request_mock
+):
+    page_one = [
+        _row(f"r-{i}", "2026-12-16T17:00:00Z", created_at="2026-12-16T17:30:00Z") for i in range(50)
+    ]
+    page_two = [_row("before", "2026-12-16T18:00:00.500000Z", created_at="2026-12-16T17:10:00Z")]
+    request_mock.side_effect = [_listing(*page_one), _listing(*page_two)]
+    cursor = await _bootstrap(reader)
+    request_mock.side_effect = [_listing(*page_one), _listing(*page_two)]
+
+    batch = await reader(_poll(cursor))
+
+    assert list(batch.events) == []
+
+
+async def test_hitting_the_page_cap_with_nothing_new_is_still_flagged_truncated(
+    reader, request_mock
+):
+    cursor = await _bootstrap(reader)
+    request_mock.side_effect = lambda *a, **kw: _listing(
+        *[_row(f"s-{kw['params']['page[number]']}-{i}", "2026-12-16T17:50:00Z") for i in range(50)]
+    )
+
+    batch = await reader(_poll(cursor))
+
+    assert list(batch.events) == []
+    assert batch.truncated
+
+
+def _cursor_with_scan_time(finished_at: str, scanned_at: str) -> str:
+    return json.dumps({"t": finished_at, "ids": [], "s": scanned_at})
+
+
+async def test_an_idle_poll_records_when_it_scanned(reader, request_mock):
+    cursor = await _bootstrap(reader)
+
+    batch = await reader(_poll(cursor))
+
+    assert json.loads(batch.cursor)["s"].startswith("2026-12-16T19:00:00")
+
+
+async def test_the_lookback_window_moves_forward_while_nothing_finishes(reader, request_mock):
+    # Two and a half hours after the runs were created, a full page of them is outside
+    # the window measured from the last scan, so one request is enough.
+    cursor = _cursor_with_scan_time("2026-12-16T18:00:00+00:00", "2026-12-16T20:29:30+00:00")
+    _clock["date"] = "Wed, 16 Dec 2026 20:30:00 GMT"
+    try:
+        stale = [
+            _row(f"s-{i}", "2026-12-16T18:10:00Z", created_at="2026-12-16T18:10:00Z")
+            for i in range(50)
+        ]
+        request_mock.side_effect = lambda *a, **kw: _listing(*stale)
+
+        await reader(_poll(cursor))
+    finally:
+        _clock["date"] = LATER
+
+    assert request_mock.await_count == 1
+
+
+async def test_polling_recovers_after_a_truncated_scan_once_the_burst_ages_out(
+    reader, request_mock
+):
+    cursor = await _bootstrap(reader)
+    burst_created = "2026-12-16T18:05:00Z"
+
+    def burst(*args: Any, **kwargs: Any) -> Mock:
+        page = kwargs["params"]["page[number]"]
+        rows = [
+            _row(f"b-{page}-{i}", "2026-12-16T18:10:00Z", created_at=burst_created)
+            for i in range(50)
+        ]
+        return _listing(*rows)
+
+    request_mock.side_effect = burst
+    truncated = await reader(_poll(cursor))
+    assert truncated.truncated
+
+    # Hours later the first poll still measures from the last scan, as it must for a client
+    # that was away; it records the new scan time, so the next poll's window has moved on.
+    cursor = truncated.cursor
+    for date in ("Wed, 16 Dec 2026 22:00:00 GMT", "Wed, 16 Dec 2026 22:00:30 GMT"):
+        _clock["date"] = date
+        request_mock.reset_mock()
+        try:
+            batch = await reader(_poll(cursor))
+        finally:
+            _clock["date"] = LATER
+        cursor = batch.cursor
+
+    assert not batch.truncated
+    assert request_mock.await_count == 1
+
+
+async def test_a_cursor_without_a_scan_time_still_works(reader, request_mock):
+    cursor = json.dumps({"t": "2026-12-16T18:00:00+00:00", "ids": []})
+    request_mock.return_value = _listing(_row("inv-1", T1))
+
+    batch = await reader(_poll(cursor))
+
+    assert [event.data["investigation_id"] for event in batch.events] == ["inv-1"]
+
+
+async def test_a_run_that_finishes_after_the_scan_began_waits_for_the_next_poll(
+    reader, request_mock
+):
+    cursor = await _bootstrap(reader)
+    just_after_the_scan_began = "2026-12-16T19:00:00.400000Z"
+    request_mock.return_value = _listing(
+        _row("late", just_after_the_scan_began), _row("early", "2026-12-16T18:30:00Z")
+    )
+
+    first = await reader(_poll(cursor))
+    _clock["date"] = "Wed, 16 Dec 2026 19:05:00 GMT"
+    try:
+        second = await reader(_poll(first.cursor))
+    finally:
+        _clock["date"] = LATER
+
+    assert [event.data["investigation_id"] for event in first.events] == ["early"]
+    assert [event.data["investigation_id"] for event in second.events] == ["late"]
+
+
+@pytest.mark.parametrize("scanned", ["nope", 7, ["x"]])
+async def test_a_malformed_scan_time_is_invalid_params(reader, request_mock, scanned):
+    cursor = json.dumps({"t": "2026-12-16T18:00:00+00:00", "ids": [], "s": scanned})
+
+    with pytest.raises(MCPError):
+        await reader(_poll(cursor))
+
+    request_mock.assert_not_awaited()
+
+
+async def test_a_rate_limit_while_subscribing_does_not_hand_out_a_cursor(reader, request_mock):
+    page_one = [_row(f"r-{i}", "2026-12-16T17:00:00Z") for i in range(50)]
+    request_mock.side_effect = [_listing(*page_one), _failing_response(429)]
+
+    batch = await reader(_poll(None))
+
+    assert batch.cursor is None
+    assert (batch.next_poll_ms or 0) >= 60_000
+
+
+async def test_a_row_with_an_unreadable_finish_time_does_not_fail_subscribing(reader, request_mock):
+    request_mock.return_value = _listing(_row("bad", "not-a-time"), _row("ok", T1))
+
+    batch = await reader(_poll(None))
+
+    assert batch.cursor
 
 
 async def test_the_cursor_comes_from_the_server_clock(reader, request_mock):
