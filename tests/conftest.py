@@ -163,3 +163,9 @@ def skip_if_no_token():
     """
     if not os.getenv("ROOTLY_API_TOKEN"):
         pytest.skip("API token required for this test")
+
+
+@pytest.fixture(autouse=True)
+def _list_every_toolset(monkeypatch):
+    """Most tests inspect the whole tool surface; tests of the default unset this."""
+    monkeypatch.setenv("ROOTLY_MCP_TOOLSETS", "all")

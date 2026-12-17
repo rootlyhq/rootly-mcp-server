@@ -50,21 +50,14 @@ async def test_ai_writes_stay_off_when_write_tools_are_disabled(mock_environment
     assert not AI_WRITE_TOOLS & names
 
 
-async def test_ai_deletes_secret_rotation_and_duplicate_put_are_not_exposed(
+async def test_ai_secret_rotation_and_duplicate_put_are_not_exposed(
     mock_environment_token,
 ):
     names = await _tool_names()
 
-    assert (
-        not {
-            "delete_ai_automation",
-            "delete_ai_skill",
-            "rotate_ai_automation_webhook_secret",
-            "put_ai_automation",
-            "put_ai_skill",
-        }
-        & names
-    )
+    assert not {"rotate_ai_automation_webhook_secret", "put_ai_automation", "put_ai_skill"} & names
+    # Deletes are tools like every other public operation (destructiveHint set).
+    assert {"delete_ai_automation", "delete_ai_skill"} <= names
 
 
 def _op(operation_id: str) -> dict:

@@ -26,6 +26,7 @@ from . import (
     server_defaults,
     spec_transform,
     tool_arguments,
+    tool_search,
     toolsets,
     transport,
 )
@@ -916,9 +917,9 @@ def _read_only_hint(tool: Any) -> bool | None:
 class ToolSelectionMiddleware(fastmcp_middleware.Middleware):
     """Shows and allows only the toolsets a request selected (see ``toolsets``).
 
-    ``tools/list`` is filtered; a ``tools/call`` to a tool outside the
-    selection is refused with the toolset that holds it, so a model (or a
-    user) learns the one-word fix rather than "unknown tool".
+    ``tools/list`` is filtered. Any tool may still be called (search_tools and
+    call_tool find and run the unlisted ones), except that a read-only
+    connection refuses tools that write.
     """
 
     def __init__(
@@ -978,25 +979,17 @@ class ToolSelectionMiddleware(fastmcp_middleware.Middleware):
             tool = await context.fastmcp_context.fastmcp.get_tool(name)
         except Exception:
             tool = None
-        if tool is None and not selection.readonly:
+        # Toolsets decide what is listed, not what may run: a tool outside the
+        # selection is reached through search_tools / call_tool. Read-only does
+        # decide what may run.
+        if not selection.readonly or name in tool_search.DISCOVERY_TOOLS:
             return await call_next(context)
-        if tool is not None and self._allows(selection, tool):
+        if tool is not None and _read_only_hint(tool) is True:
             return await call_next(context)
-        if selection.readonly and (tool is None or _read_only_hint(tool) is not True):
-            # Adding a toolset would not help: the read-only flag still refuses it.
-            raise GuidedToolError(
-                f"{name} is not available here: it writes, and this connection is "
-                "read-only. Remove readonly=true from the server URL (or the "
-                "X-MCP-Readonly header) and reconnect to use it."
-            )
-        toolset = self.tool_toolsets.get(name)
-        enable = sorted({*selection.toolsets, toolset or toolsets.ALL} - {toolsets.ALL}) or [
-            toolsets.ALL
-        ]
         raise GuidedToolError(
-            f"{name} is not available here: it is in the '{toolset}' toolset, which this "
-            f"connection did not select. Reconnect with ?toolsets={','.join(enable)} on the "
-            "server URL (or the X-MCP-Toolsets header) to use it."
+            f"{name} is not available here: it writes, and this connection is "
+            "read-only. Remove readonly=true from the server URL (or the "
+            "X-MCP-Readonly header) and reconnect to use it."
         )
 
 
@@ -1301,9 +1294,6 @@ def create_rootly_mcp_server(
         A FastMCP server instance.
     """
     disable_subscriptions_listen()
-    # Set default allowed paths if none provided
-    if allowed_paths is None:
-        allowed_paths = DEFAULT_ALLOWED_PATHS
     if enable_write_tools is None:
         enable_write_tools = server_defaults.write_tools_enabled_from_env(default=True)
     if enabled_tools is None:
@@ -1319,10 +1309,19 @@ def create_rootly_mcp_server(
         # and point at this lookup for the fields, so it comes with them.
         if enabled_tools & {"create_workflow_task", "update_workflow_task"}:
             enabled_tools = enabled_tools | {spec_transform.WORKFLOW_TASK_PARAMS_SCHEMA_TOOL}
-    if delete_allowed_paths is None:
-        delete_allowed_paths = []
+    # Load the Swagger specification
+    swagger_spec = _load_swagger_spec(swagger_path)
+    logger.info(f"Loaded Swagger spec with {len(swagger_spec.get('paths', {}))} total paths")
+
+    # By default every public path of the loaded spec is a tool, so a spec
+    # refresh brings new endpoints with it.
+    spec_public_paths = server_defaults.public_paths(swagger_spec.get("paths", {}))
+    if allowed_paths is None:
+        allowed_paths = spec_public_paths
     if write_allowed_paths is None:
-        write_allowed_paths = DEFAULT_WRITE_ALLOWED_PATHS if enable_write_tools else []
+        write_allowed_paths = spec_public_paths if enable_write_tools else []
+    if delete_allowed_paths is None:
+        delete_allowed_paths = spec_public_paths if enable_write_tools else []
 
     # Add /v1 prefix to paths if not present
     allowed_paths_v1 = [
@@ -1335,11 +1334,7 @@ def create_rootly_mcp_server(
         f"/v1{path}" if not path.startswith("/v1") else path for path in write_allowed_paths
     ]
 
-    logger.info(f"Creating Rootly MCP Server with allowed paths: {allowed_paths_v1}")
-
-    # Load the Swagger specification
-    swagger_spec = _load_swagger_spec(swagger_path)
-    logger.info(f"Loaded Swagger spec with {len(swagger_spec.get('paths', {}))} total paths")
+    logger.info(f"Creating Rootly MCP Server with {len(allowed_paths_v1)} allowed paths")
 
     # Normalize every operationId to snake_case so the autogen tool surface is
     # uniformly snake_case (FastMCP derives tool names verbatim from operationIds).
@@ -1755,6 +1750,11 @@ def create_rootly_mcp_server(
         mcp_error=MCPError,
         enable_write_tools=enable_write_tools,
     )
+
+    # An explicit allowlist already names every tool a client gets, and Code
+    # Mode (no tool selection) has its own discovery tools.
+    if tool_selection and toolsets_apply:
+        tool_search.register_tool_search(mcp)
 
     # A curated tool and an autogen tool can resolve to the same name; drop the
     # autogen duplicate so only the richer curated implementation is surfaced.

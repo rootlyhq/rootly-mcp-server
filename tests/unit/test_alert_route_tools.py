@@ -37,7 +37,7 @@ async def test_legacy_routing_rule_tools_are_not_exposed(
     mock_environment_token, monkeypatch, profile, enable_write_tools
 ):
     monkeypatch.delenv("ROOTLY_MCP_ENABLED_TOOLS", raising=False)
-    monkeypatch.delenv("ROOTLY_MCP_TOOLSETS", raising=False)
+    monkeypatch.setenv("ROOTLY_MCP_TOOLSETS", "all")
     monkeypatch.setenv("ROOTLY_MCP_HOSTED_TOOL_PROFILE", "slim" if profile == "slim" else "full")
     if profile == "microsoft":
         monkeypatch.setenv(

@@ -1,19 +1,19 @@
 {
   "hosted_core": {
-    "tools": 29,
-    "chars": 40770
+    "tools": 30,
+    "chars": 43299
   },
   "hosted_full": {
-    "tools": 279,
-    "chars": 501603
+    "tools": 563,
+    "chars": 764364
   },
   "hosted_slim": {
-    "tools": 86,
-    "chars": 165965
+    "tools": 84,
+    "chars": 169793
   },
   "self_hosted": {
-    "tools": 280,
-    "chars": 503122
+    "tools": 30,
+    "chars": 43299
   },
   "code_mode": {
     "tools": 5,

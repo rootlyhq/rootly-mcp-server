@@ -4,8 +4,8 @@ The model other large MCP servers settled on (GitHub ``X-MCP-Toolsets`` /
 ``/readonly``, Datadog ``?toolsets=``, Supabase ``?features=``): every tool
 belongs to one toolset and a client asks for the toolsets it needs. Every
 client pays for the whole ``tools/list`` on every conversation; the full
-surface is ~125k tokens, ``?toolsets=core`` ~10k. Opt-in: with no selection a
-client still gets every tool, so existing configurations are unchanged.
+surface is ~200k tokens, ``?toolsets=core`` ~10k. With no selection a client
+gets ``core`` and reaches everything else through ``search_tools``.
 
 Selection, per request (hosted) or per process (self-hosted):
 
@@ -13,7 +13,9 @@ Selection, per request (hosted) or per process (self-hosted):
   everything. Unknown names are ignored.
 * ``?readonly=true`` or ``X-MCP-Readonly: true`` keeps read-only tools only.
 * ``ROOTLY_MCP_TOOLSETS`` sets the default when a request names none
-  (``all`` unless set).
+  (``core`` unless set).
+* ``search_tools`` and ``call_tool`` are always listed: they find and run any
+  tool outside the selection.
 
 Generated tools are assigned by their OpenAPI tag; curated tools by name. A
 tool with no toolset is a test failure (tests/unit/test_toolsets.py), so a new
@@ -31,6 +33,7 @@ from typing import Any
 
 ALL = "all"
 CORE = "core"
+DISCOVERY_TOOLS = frozenset({"search_tools", "call_tool"})
 
 # name -> one-line description, shown in server instructions and errors.
 TOOLSETS: dict[str, str] = {
@@ -44,7 +47,11 @@ TOOLSETS: dict[str, str] = {
         "open a ticket, call a URL."
     ),
     "catalog": "Services, functionalities, teams, environments, catalogs.",
-    "status_pages": "Status pages, templates and pulses.",
+    "status_pages": (
+        "Status pages, components, announcements, subscribers, templates, pulses and "
+        "incident updates posted to them."
+    ),
+    "communications": "Stakeholder communications: groups, stages, templates and types.",
     "config": "Severities, causes, incident types, forms, retrospective processes, dashboards.",
     "users": "Users, notification rules, contact methods.",
     "ai": "AI SRE investigations and AI skills.",
@@ -95,9 +102,9 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "list_services",
         "list_severities",
         "get_server_version",
-        # Discovery: which API endpoints exist, so a model can name the
-        # toolset it needs. Local, no API call.
-        "list_endpoints",
+        # Discovery: find and run every tool that is not listed.
+        "search_tools",
+        "call_tool",
     }
 )
 
@@ -113,6 +120,10 @@ TAG_TOOLSETS: dict[str, str] = {
     "IncidentRoles": "incidents",
     "IncidentSubStatuses": "incidents",
     "Meeting Recordings": "incidents",
+    "IncidentEventFunctionalities": "incidents",
+    "IncidentEventServices": "incidents",
+    "IncidentFeedbacks": "incidents",
+    "IncidentRoleTasks": "incidents",
     # alerts
     "Alerts": "alerts",
     "AlertEvents": "alerts",
@@ -123,6 +134,8 @@ TAG_TOOLSETS: dict[str, str] = {
     "AlertUrgencies": "alerts",
     "Heartbeats": "alerts",
     "LiveCallRouters": "alerts",
+    "AlertConfiguration": "alerts",
+    "AlertFields": "alerts",
     # on-call
     "Schedules": "oncall",
     "ScheduleRotations": "oncall",
@@ -132,6 +145,7 @@ TAG_TOOLSETS: dict[str, str] = {
     "OverrideShifts": "oncall",
     "OnCallShadows": "oncall",
     "OnCallRoles": "oncall",
+    "OnCalls": "oncall",
     "ShiftCoverageRequests": "oncall",
     "EscalationPolicies": "oncall",
     "EscalationPaths": "oncall",
@@ -146,6 +160,7 @@ TAG_TOOLSETS: dict[str, str] = {
     "WorkflowFormFieldConditions": "workflows",
     "Playbooks": "workflows",
     "PlaybookTasks": "workflows",
+    "WorkflowActionItemFormFieldConditions": "workflows",
     # catalog
     "Services": "catalog",
     "Functionalities": "catalog",
@@ -154,10 +169,18 @@ TAG_TOOLSETS: dict[str, str] = {
     "Catalogs": "catalog",
     "CatalogEntities": "catalog",
     "CatalogProperties": "catalog",
+    "Catalog Checklist Templates": "catalog",
+    "Catalog Entity Checklists": "catalog",
     # status pages
     "StatusPages": "status_pages",
     "StatusPageTemplates": "status_pages",
     "Pulses": "status_pages",
+    "IncidentStatusPageEvents": "status_pages",
+    "StatusPageAnnouncements": "status_pages",
+    "StatusPageComponentGroups": "status_pages",
+    "StatusPageComponents": "status_pages",
+    "StatusPageTeams": "status_pages",
+    "StatusPageSubscribers": "status_pages",
     # config
     "Severities": "config",
     "Causes": "config",
@@ -175,6 +198,13 @@ TAG_TOOLSETS: dict[str, str] = {
     "RetrospectiveSteps": "config",
     "Dashboards": "config",
     "DashboardPanels": "config",
+    "FormFieldPlacementConditionGroups": "config",
+    "FormFieldPositions": "config",
+    "RetrospectiveTemplates": "config",
+    "RetrospectiveProcessGroupSteps": "config",
+    "SLAs": "config",
+    "Statuses": "config",
+    "IpRanges": "config",
     # users
     "Users": "users",
     "UserNotificationRules": "users",
@@ -183,11 +213,20 @@ TAG_TOOLSETS: dict[str, str] = {
     # ai
     "AIAutomations": "automations",
     "AISkills": "ai",
+    "AIInstructions": "ai",
+    "AI Chat": "ai",
+    "AIToolCallEvents": "ai",
     "Investigations": "investigations",
+    "InvestigationRules": "investigations",
     # observability
     "Observability": "observability",
     # audit
     "Audits": "audit",
+    # communications
+    "Communications Groups": "communications",
+    "Communications Stages": "communications",
+    "Communications Templates": "communications",
+    "Communications Types": "communications",
 }
 
 # Tool name -> toolset, checked before the OpenAPI tag: curated (hand-written)
@@ -198,6 +237,8 @@ CURATED_TOOLSETS: dict[str, str] = {
     "create_workflow_task": "workflow_tasks",
     "update_workflow_task": "workflow_tasks",
     "list_endpoints": "config",
+    "search_tools": CORE,
+    "call_tool": CORE,
     "get_server_version": "config",
     "search_incidents": "incidents",
     "collect_incidents": "incidents",
@@ -258,6 +299,9 @@ class ToolSelection:
         return ALL in self.toolsets and not self.readonly
 
     def allows(self, name: str, toolset: str | None, read_only_hint: bool | None) -> bool:
+        # Listed on every connection: on a read-only one they reach read-only tools only.
+        if name in DISCOVERY_TOOLS:
+            return True
         if self.readonly and read_only_hint is not True:
             return False
         if ALL in self.toolsets:
@@ -300,18 +344,18 @@ def _readonly_requested(raw: str | None) -> bool:
 
 
 def default_toolsets(*, hosted: bool) -> frozenset[str]:
-    """The selection when a request names none: everything, unless the operator
-    sets ROOTLY_MCP_TOOLSETS.
+    """The selection when a request names none: ``core`` (plus search_tools and
+    call_tool, which reach every other tool), unless the operator sets
+    ROOTLY_MCP_TOOLSETS.
 
-    Toolsets are opt-in. PostHog (30 days, classic hosted server) showed `core`
-    alone fully covers 42% of users, so a narrower default would break the
-    rest; clients choose ``?toolsets=core`` for the small surface instead.
+    Listing every tool costs a client ~200k tokens per conversation; core is
+    ~10k and covers most incident work. ``?toolsets=all`` lists everything.
     """
     del hosted  # same default on both; kept so a future per-deployment default is one line
     configured = parse_toolsets(os.getenv(TOOLSETS_ENV))
     if configured is not None:
         return configured
-    return frozenset({ALL})
+    return frozenset({CORE})
 
 
 def selection_from_request(
@@ -351,23 +395,25 @@ def describe_toolsets(names: Iterable[str] = ()) -> str:
 
 
 def server_instructions(default: Iterable[str] = (CORE,)) -> str:
-    """MCP ``instructions``: what is loaded and how to get the rest.
+    """MCP ``instructions``: what is listed and how to reach the rest.
 
-    Sent once per session. A model that needs a tool outside the selection can
-    tell the user the exact change instead of concluding Rootly cannot do it.
-    ``default`` is the server's default selection (``ROOTLY_MCP_TOOLSETS``).
+    Sent once per session, so a model that needs an unlisted tool searches for
+    it instead of concluding Rootly cannot do it. ``default`` is the server's
+    default selection (``ROOTLY_MCP_TOOLSETS``).
     """
     loaded = sorted(default)
     groups = "; ".join(f"`{name}` ({description})" for name, description in TOOLSETS.items())
     return (
-        "Rootly incident management tools are grouped into toolsets. Unless the "
-        "connection URL says otherwise, only "
+        "Rootly tools are grouped into toolsets. Unless the connection URL says "
+        "otherwise, only "
         + ", ".join(f"`{name}`" for name in loaded)
-        + f" {'is' if len(loaded) == 1 else 'are'} loaded. All toolsets: "
-        f"{groups}. To use others, the user adds ?toolsets=<names> to the server URL "
-        "(e.g. https://mcp.rootly.com/mcp?toolsets=core,workflows, or "
-        "?toolsets=all for everything) or sends the X-MCP-Toolsets header, and "
-        "reconnects. ?readonly=true limits any selection to read-only tools."
+        + f" {'is' if len(loaded) == 1 else 'are'} listed. Every other Rootly API "
+        "operation is still available: find it with `search_tools` (describe the task) "
+        "and run it with `call_tool`. All toolsets: "
+        f"{groups}. To list a toolset's tools directly, add ?toolsets=<names> to the "
+        "server URL (e.g. https://mcp.rootly.com/mcp?toolsets=core,status_pages, or "
+        "?toolsets=all for everything) or send the X-MCP-Toolsets header. "
+        "?readonly=true limits any connection to read-only tools."
     )
 
 
