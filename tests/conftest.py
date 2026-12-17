@@ -175,3 +175,25 @@ def _list_every_toolset(monkeypatch):
 def _calls_run_without_confirmation(monkeypatch):
     """Tests of a tool's own behaviour skip the confirmation step; test_confirmation covers it."""
     monkeypatch.setenv("ROOTLY_MCP_CONFIRM_WRITES", "false")
+
+
+@pytest.fixture
+def stub_rootly_api():
+    """Answers every Rootly API request with an empty JSON:API body; yields what was sent."""
+    from unittest.mock import patch
+
+    import httpx2
+
+    sent: list[httpx2.Request] = []
+
+    async def send(self, request, **kwargs):
+        sent.append(request)
+        return httpx2.Response(
+            200,
+            request=request,
+            content=b'{"data": []}',
+            headers={"content-type": "application/vnd.api+json"},
+        )
+
+    with patch.object(httpx2.AsyncClient, "send", send):
+        yield sent

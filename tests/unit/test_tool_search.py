@@ -92,14 +92,17 @@ async def test_results_name_the_parameters_and_how_to_call(server):
     assert "call_tool(name=" in text
 
 
-async def test_call_tool_runs_an_unlisted_tool(server):
+async def test_call_tool_runs_an_unlisted_tool(server, stub_rootly_api):
     async with Client(server) as client:
-        with pytest.raises(ToolError) as excinfo:
-            await client.call_tool(
-                "call_tool", {"name": "list_communications_groups", "arguments": {}}
-            )
-    # The call reached the API, which rejects the test token.
-    assert "401" in str(excinfo.value)
+        result = await client.call_tool(
+            "call_tool",
+            {"name": "list_communications_groups", "arguments": {"page_size": 5}},
+        )
+
+    assert not result.is_error
+    [request] = stub_rootly_api
+    assert (request.method, request.url.path) == ("GET", "/v1/communications/groups")
+    assert request.url.params.get("page[size]") == "5"
 
 
 async def test_call_tool_suggests_close_names(server):

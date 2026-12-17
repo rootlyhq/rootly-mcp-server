@@ -254,21 +254,23 @@ async def test_readonly_alone_narrows_the_default(token):
     assert not {"create_incident", "update_incident"} & names
 
 
-async def test_a_tool_outside_the_selection_still_runs(token):
+async def test_a_tool_outside_the_selection_still_runs(token, stub_rootly_api):
     server = create_rootly_mcp_server(hosted=True, enable_write_tools=True)
     reset = toolsets.requested_selection.set(ToolSelection(frozenset({CORE})))
     try:
         async with Client(server) as client:
-            with pytest.raises(ToolError) as direct:
-                await client.call_tool("list_workflows", {})
-            with pytest.raises(ToolError) as proxied:
-                await client.call_tool("call_tool", {"name": "list_workflows", "arguments": {}})
+            direct = await client.call_tool("list_workflows", {})
+            proxied = await client.call_tool(
+                "call_tool", {"name": "list_workflows", "arguments": {}}
+            )
     finally:
         toolsets.requested_selection.reset(reset)
 
-    # Both reach the API, which rejects the test token.
-    assert "401" in str(direct.value)
-    assert "401" in str(proxied.value)
+    assert not direct.is_error and not proxied.is_error
+    assert [(r.method, r.url.path) for r in stub_rootly_api] == [
+        ("GET", "/v1/workflows"),
+        ("GET", "/v1/workflows"),
+    ]
 
 
 async def test_readonly_refuses_writes_by_name_and_through_call_tool(token):
