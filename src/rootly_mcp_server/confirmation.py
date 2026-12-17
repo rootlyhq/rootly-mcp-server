@@ -34,7 +34,7 @@ from .exceptions import GuidedToolError
 from .transport import _session_auth_token
 
 CONFIRM_ENV = "ROOTLY_MCP_CONFIRM_WRITES"
-TOKEN_ARG = "confirmation_token"
+TOKEN_ARG = "confirmation_token"  # nosec B105 - an argument name, not a secret
 INPUT_KEY = "rootly_confirm"
 TOKEN_TTL_SECONDS = 300
 _PREVIEW_CHARS = 1500
