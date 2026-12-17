@@ -14,10 +14,8 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp.server.context import Context
 from fastmcp.server.transforms.search.base import (
-    _extract_searchable_text,
     serialize_tools_for_output_markdown,
 )
-from fastmcp.server.transforms.search.bm25 import _BM25Index
 from fastmcp.tools import Tool
 from fastmcp.tools.base import ToolResult
 from mcp.types import ToolAnnotations
@@ -26,6 +24,7 @@ from pydantic import Field
 from . import toolsets
 from .confirmation import TOKEN_ARG
 from .exceptions import GuidedToolError
+from .tool_ranking import ToolRanker
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
@@ -35,6 +34,8 @@ CALL_TOOL = "call_tool"
 DISCOVERY_TOOLS = frozenset({SEARCH_TOOL, CALL_TOOL})
 DEFAULT_RESULTS = 8
 MAX_RESULTS = 20
+
+_SUMMARY_CHARS = 600
 
 _SEARCH_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
@@ -49,10 +50,11 @@ def _read_only(tool: Tool) -> bool:
     return bool(tool.annotations is not None and tool.annotations.read_only_hint)
 
 
-def _searchable_text(tool: Tool) -> str:
+def _ranking_entry(tool: Tool) -> tuple[str, str, list[str], list[str]]:
     route = getattr(tool, "_route", None)
     extra = [getattr(route, "path", ""), *(getattr(route, "tags", None) or [])] if route else []
-    return " ".join([_extract_searchable_text(tool), *extra])
+    fields = list((tool.parameters or {}).get("properties", {}))
+    return tool.name, (tool.description or "")[:_SUMMARY_CHARS], extra, fields
 
 
 def _readonly_connection() -> bool:
@@ -65,7 +67,7 @@ class _Catalog:
 
     def __init__(self) -> None:
         self._key: tuple[str, ...] | None = None
-        self._index = _BM25Index()
+        self._ranker = ToolRanker([])
         self._tools: list[Tool] = []
 
     async def tools(self, mcp: FastMCP, *, readonly: bool | None = None) -> list[Tool]:
@@ -85,11 +87,10 @@ class _Catalog:
         tools = await self.tools(mcp)
         key = tuple(tool.name for tool in tools)
         if key != self._key:
-            self._index = _BM25Index()
-            self._index.build([_searchable_text(tool) for tool in tools])
+            self._ranker = ToolRanker([_ranking_entry(tool) for tool in tools])
             self._key, self._tools = key, tools
         exact = [tool for tool in self._tools if tool.name == query.strip()]
-        ranked = [self._tools[i] for i in self._index.query(query, limit)]
+        ranked = [self._tools[i] for i in self._ranker.rank(query, limit)]
         return (exact + [tool for tool in ranked if tool not in exact])[:limit]
 
 
