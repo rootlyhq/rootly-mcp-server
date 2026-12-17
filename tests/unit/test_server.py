@@ -589,6 +589,64 @@ class TestBundledIncidentFormFieldSelectionTools:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+class TestAlertEventsFeedTool:
+    """The team-wide alert events feed is cursor-only: it 400s on page[number]."""
+
+    @staticmethod
+    def _find_openapi_tool(server, name):
+        for provider in server.providers:
+            tools = getattr(provider, "_tools", None)
+            if isinstance(tools, dict) and name in tools:
+                return tools[name]
+        return None
+
+    async def test_feed_tool_is_offered_with_feed_parameters(self, mock_environment_token):
+        server = create_rootly_mcp_server(hosted=False)
+        tool = self._find_openapi_tool(server, "list_alert_events_feed")
+        assert tool is not None
+
+        properties = tool.parameters["properties"]
+        assert "page_after" in properties
+        assert "filter_kind" in properties
+        assert "filter_alert_id" in properties
+        assert "page_number" not in properties
+        assert "fields_alerts" not in properties
+        assert "filter_status" not in properties
+
+    async def test_feed_request_carries_cursor_and_no_page_number(self, mock_environment_token):
+        server = create_rootly_mcp_server(hosted=False)
+        tool = self._find_openapi_tool(server, "list_alert_events_feed")
+        assert tool is not None
+
+        captured: dict[str, Any] = {}
+
+        async def fake_send(request, **kwargs):
+            captured["url"] = str(request.url)
+            captured["params"] = dict(request.url.params)
+            return httpx2.Response(200, request=request, content=b'{"data":[]}')
+
+        tool._client.client.send = fake_send
+
+        await tool.run(
+            {
+                "page_after": "cursor-123",
+                "page_size": 20,
+                "filter_kind": "escalation",
+                "sort": "created_at",
+            }
+        )
+
+        params = captured["params"]
+        assert captured["url"].split("?")[0].endswith("/v1/alert_events")
+        assert params.get("page[after]") == "cursor-123"
+        assert params.get("page[size]") == "20"
+        assert params.get("filter[kind]") == "escalation"
+        assert "page[number]" not in params
+        assert "fields[alerts]" not in params
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 class TestListAlertsParamSerialization:
     """Regression for empty optional params corrupting the upstream request.
 
@@ -1308,6 +1366,35 @@ class TestOpenAPISpecFiltering:
         if "parameters" in users_get:
             param_names = [p["name"] for p in users_get["parameters"]]
             assert "page[size]" not in param_names
+
+    def test_filter_spec_keeps_cursor_only_endpoints_off_page_number(self):
+        original_spec = {
+            "openapi": "3.0.0",
+            "info": {"title": "Test API", "version": "1.0.0"},
+            "paths": {
+                "/alert_events": {
+                    "get": {
+                        "operationId": "listAlertEventsFeed",
+                        "parameters": [
+                            {"name": "page[size]", "in": "query"},
+                            {"name": "page[after]", "in": "query"},
+                        ],
+                    }
+                },
+            },
+            "components": {"schemas": {}},
+        }
+
+        filtered_spec = _filter_openapi_spec(original_spec, ["/alert_events"])
+
+        param_names = [
+            p["name"] for p in filtered_spec["paths"]["/alert_events"]["get"]["parameters"]
+        ]
+        assert "page[size]" in param_names
+        assert "page[after]" in param_names
+        assert "page[number]" not in param_names
+        assert "fields[alerts]" not in param_names
+        assert "filter[status]" not in param_names
 
     def test_filter_spec_adds_filter_params_to_alerts(self):
         """Test that filter parameters are added to alerts endpoints."""
