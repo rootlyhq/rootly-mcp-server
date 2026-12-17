@@ -1265,6 +1265,19 @@ def disable_subscriptions_listen() -> None:
         fastmcp.settings.enable_subscriptions_listen = False
 
 
+def _register_events(mcp: FastMCP, make_authenticated_request: Any, *, hosted: bool) -> None:
+    try:
+        import fastmcp_events  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "MCP events are enabled but fastmcp-events is not installed. "
+            "Install it with: pip install 'rootly-mcp-server[events]'"
+        ) from exc
+    from .events.investigations import register_investigation_events
+
+    register_investigation_events(mcp, make_authenticated_request, push=not hosted)
+
+
 def create_rootly_mcp_server(
     swagger_path: str | None = None,
     name: str = "Rootly",
@@ -1277,6 +1290,7 @@ def create_rootly_mcp_server(
     write_allowed_paths: list[str] | None = None,
     enabled_tools: set[str] | None = None,
     tool_selection: bool = True,
+    enable_events: bool | None = None,
 ) -> FastMCP:
     """
     Create a Rootly MCP Server using FastMCP's OpenAPI integration.
@@ -1296,6 +1310,9 @@ def create_rootly_mcp_server(
             when write tools are enabled. If None, uses DEFAULT_WRITE_ALLOWED_PATHS.
         enabled_tools: Optional allowlist of exact MCP tool names to expose.
             If None, uses ROOTLY_MCP_ENABLED_TOOLS when set.
+        enable_events: Whether to serve the experimental MCP events extension
+            (``investigation.finished``). If None, uses ROOTLY_MCP_ENABLE_EVENTS.
+            Needs the ``events`` extra.
 
     Returns:
         A FastMCP server instance.
@@ -1308,6 +1325,8 @@ def create_rootly_mcp_server(
         enable_write_tools = server_defaults.write_tools_enabled_from_env(default=True)
     if enabled_tools is None:
         enabled_tools = server_defaults.enabled_tools_from_env(hosted=hosted)
+    if enable_events is None:
+        enable_events = server_defaults.events_enabled_from_env()
     # Toolsets apply to the open surface only: an explicit allowlist (the env
     # var, the slim profile, a caller's set) already says exactly what to show.
     # ?readonly= still applies to it.
@@ -1755,6 +1774,9 @@ def create_rootly_mcp_server(
         mcp_error=MCPError,
         enable_write_tools=enable_write_tools,
     )
+
+    if enable_events:
+        _register_events(mcp, make_authenticated_request, hosted=hosted)
 
     # A curated tool and an autogen tool can resolve to the same name; drop the
     # autogen duplicate so only the richer curated implementation is surfaced.

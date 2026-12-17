@@ -967,6 +967,7 @@ def create_rootly_codemode_server(
         enabled_tools=enabled_tools,
         # Code Mode already lists five meta-tools; its catalog is the whole surface.
         tool_selection=False,
+        enable_events=False,
     )
     transform = build_code_mode_transform()
     mcp.add_transform(transform)
