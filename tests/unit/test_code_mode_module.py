@@ -9,6 +9,7 @@ from fastmcp.experimental.transforms.code_mode import CodeMode, MontySandboxProv
 from fastmcp.tools.function_tool import FunctionTool
 
 from rootly_mcp_server.code_mode import (
+    CODE_MODE_TOOLS,
     DEFAULT_CODE_MODE_MAX_TOOL_CALLS,
     DEFAULT_CODE_MODE_PATH,
     EXECUTE_DESCRIPTION,
@@ -122,6 +123,7 @@ def test_create_rootly_codemode_server_adds_code_mode_transform():
         enabled_tools={"list_incidents", "getIncident"},
         tool_selection=False,
         confirmation_prompts=False,
+        confirmation_exempt=CODE_MODE_TOOLS,
     )
 
 

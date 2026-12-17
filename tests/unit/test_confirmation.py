@@ -242,3 +242,41 @@ class TestInputRequests:
             await middleware.on_call_tool(
                 _context(_fastmcp_context(_WRITE_TOOL, input_responses=None)), call_next
             )
+
+
+@pytest.mark.unit
+class TestCodeMode:
+    async def test_a_read_only_script_runs_without_asking(self, upstream):
+        from rootly_mcp_server.code_mode import create_rootly_codemode_server
+
+        server = create_rootly_codemode_server(enable_write_tools=True)
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "execute",
+                {"code": "return await call_tool('list_communications_groups', {})"},
+                raise_on_error=False,
+            )
+
+        assert not result.is_error, _text(result)
+        assert upstream == ["GET /v1/communications/groups"]
+
+    async def test_a_write_inside_a_script_needs_its_token(self, upstream):
+        from rootly_mcp_server.code_mode import create_rootly_codemode_server
+
+        call = "return await call_tool('create_communications_group', %s)"
+        server = create_rootly_codemode_server(enable_write_tools=True)
+        async with Client(server) as client:
+            first = await client.call_tool("execute", {"code": call % ARGS}, raise_on_error=False)
+            assert first.is_error and "Confirmation needed" in _text(first)
+            assert upstream == []
+
+            token = re.search(r"confirmation_token\W+([0-9]+\.[A-Za-z0-9_-]+)", _text(first))
+            assert token
+            second = await client.call_tool(
+                "execute",
+                {"code": call % {**ARGS, "confirmation_token": token.group(1)}},
+                raise_on_error=False,
+            )
+
+        assert not second.is_error, _text(second)
+        assert upstream == ["POST /v1/communications/groups"]

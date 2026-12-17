@@ -36,6 +36,7 @@ from .exceptions import GuidedScriptError, GuidedToolError, is_guided_exception
 from .server import ToolSelectionMiddleware, create_rootly_mcp_server
 from .spec_transform import to_snake_case
 from .tool_arguments import suggest_parameter, valid_parameters_line
+from .tool_search import rank_tools
 from .toolsets import ALL
 
 if TYPE_CHECKING:
@@ -718,7 +719,10 @@ EXECUTE_DESCRIPTION = (
     "relative dates, `import datetime` and start from "
     "datetime.datetime.now(datetime.timezone.utc). "
     "Example: await call_tool('list_incidents', {'status': 'resolved', "
-    "'started_after': '2026-01-01T00:00:00Z', 'page_size': 10})."
+    "'started_after': '2026-01-01T00:00:00Z', 'page_size': 10}). "
+    "Writes, deletes and admin calls stop with 'Confirmation needed' and a "
+    "confirmation_token: show the preview to the user, and only after they agree run "
+    "the script again with 'confirmation_token' added to that call's params."
 )
 
 _EXECUTE_TOOL_KEYS = ("tool", "tool_name", "name")
@@ -925,6 +929,9 @@ class ListToolsArgumentMiddleware(fastmcp_middleware.Middleware):
         return await call_next(context)
 
 
+CODE_MODE_TOOLS = frozenset({"execute", "list_tools", "tool_search", "get_schema", "tags"})
+
+
 def build_code_mode_transform(max_tool_calls: int | None = None) -> CodeMode:
     """Build the shared Code Mode transform used by hosted deployments.
 
@@ -938,7 +945,12 @@ def build_code_mode_transform(max_tool_calls: int | None = None) -> CodeMode:
         ),
         discovery_tools=[
             ListTools(default_detail="brief"),
-            Search(name="tool_search", default_detail="detailed", default_limit=12),
+            Search(
+                name="tool_search",
+                search_fn=rank_tools,
+                default_detail="detailed",
+                default_limit=12,
+            ),
             GetSchemas(default_detail="detailed"),
             GetTags(default_detail="brief"),
         ],
@@ -969,6 +981,9 @@ def create_rootly_codemode_server(
         tool_selection=False,
         # A script cannot answer a prompt: writes use the confirmation token.
         confirmation_prompts=False,
+        # A script is confirmed call by call, inside execute; execute itself and
+        # the discovery tools only read the catalog or run what is confirmed.
+        confirmation_exempt=CODE_MODE_TOOLS,
     )
     transform = build_code_mode_transform()
     mcp.add_transform(transform)

@@ -1283,6 +1283,7 @@ def create_rootly_mcp_server(
     enabled_tools: set[str] | None = None,
     tool_selection: bool = True,
     confirmation_prompts: bool = True,
+    confirmation_exempt: frozenset[str] = frozenset(),
 ) -> FastMCP:
     """
     Create a Rootly MCP Server using FastMCP's OpenAPI integration.
@@ -1488,7 +1489,7 @@ def create_rootly_mcp_server(
     mcp.add_middleware(
         confirmation.ConfirmationMiddleware(
             _sensitive_tool_names(filtered_spec),
-            exempt=tool_search.DISCOVERY_TOOLS,
+            exempt=tool_search.DISCOVERY_TOOLS | confirmation_exempt,
             prompts=confirmation_prompts,
         )
     )

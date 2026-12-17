@@ -118,3 +118,18 @@ async def test_superseded_endpoints_cannot_be_reached(server):
     async with Client(server) as client:
         with pytest.raises(ToolError, match="No tool named"):
             await client.call_tool("call_tool", {"name": "list_alert_routing_rules"})
+
+
+async def test_code_mode_search_uses_the_same_ranking(monkeypatch):
+    from rootly_mcp_server.code_mode import create_rootly_codemode_server
+
+    monkeypatch.setenv("ROOTLY_API_TOKEN", "rootly_test_token")
+    server = create_rootly_codemode_server(enable_write_tools=True)
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "tool_search", {"query": "reopen an incident", "detail": "brief", "limit": 3}
+        )
+
+    text = getattr(result.content[0], "text", "")
+    first = text.split("- ", 1)[1]
+    assert first.startswith("restart_incident")

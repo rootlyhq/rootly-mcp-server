@@ -84,14 +84,26 @@ class _Catalog:
         )
 
     async def search(self, mcp: FastMCP, query: str, limit: int) -> list[Tool]:
-        tools = await self.tools(mcp)
-        key = tuple(tool.name for tool in tools)
+        return (await self.rank(await self.tools(mcp), query))[:limit]
+
+    async def rank(self, tools: Sequence[Tool], query: str) -> list[Tool]:
+        """Every tool that matches ``query``, best first; an exact name leads."""
+        ordered = sorted(tools, key=lambda tool: tool.name)
+        key = tuple(tool.name for tool in ordered)
         if key != self._key:
-            self._ranker = ToolRanker([_ranking_entry(tool) for tool in tools])
-            self._key, self._tools = key, tools
+            self._ranker = ToolRanker([_ranking_entry(tool) for tool in ordered])
+            self._key, self._tools = key, ordered
         exact = [tool for tool in self._tools if tool.name == query.strip()]
-        ranked = [self._tools[i] for i in self._ranker.rank(query, limit)]
-        return (exact + [tool for tool in ranked if tool not in exact])[:limit]
+        ranked = [self._tools[i] for i in self._ranker.rank(query, len(self._tools))]
+        return exact + [tool for tool in ranked if tool not in exact]
+
+
+_code_mode_catalog = _Catalog()
+
+
+async def rank_tools(tools: Sequence[Tool], query: str) -> list[Tool]:
+    """Code Mode's tool_search ranking: the same ranker search_tools uses."""
+    return await _code_mode_catalog.rank(tools, query)
 
 
 def _render(tools: Sequence[Tool]) -> str:
