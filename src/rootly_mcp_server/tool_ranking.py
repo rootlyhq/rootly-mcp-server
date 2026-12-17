@@ -61,6 +61,27 @@ _ACTION_WORDS: dict[str, frozenset[str]] = {
     "check": frozenset({"check", "available", "availability"}),
     "find": frozenset({"find", "similar", "related", "like"}),
     "suggest": frozenset({"suggest", "recommend"}),
+    "add": frozenset({"add", "include", "invite", "subscribe", "attendee"}),
+    "remove": frozenset({"remove", "unassign", "unsubscribe", "drop", "take"}),
+    "assign": frozenset({"assign", "appoint", "put"}),
+    "attach": frozenset({"attach", "link", "tie", "connect"}),
+    "detach": frozenset({"detach", "unlink", "separate"}),
+    "ping": frozenset({"ping", "heartbeat", "check"}),
+    "trigger": frozenset({"trigger", "fire"}),
+    "duplicate": frozenset({"duplicate", "copy", "clone"}),
+    "verify": frozenset({"verify", "confirm"}),
+    "resend": frozenset({"resend"}),
+    "leave": frozenset({"leave", "kick", "exit"}),
+    "pause": frozenset({"pause", "hold"}),
+    "resume": frozenset({"resume", "continue", "unpause"}),
+    "stop": frozenset({"stop", "end", "halt"}),
+    "revoke": frozenset({"revoke"}),
+    "deliver": frozenset({"deliver", "redeliver", "retry"}),
+    "triage": frozenset({"triage"}),
+    "import": frozenset({"import"}),
+    "collect": frozenset({"collect", "gather"}),
+    "count": frozenset({"count", "how", "number"}),
+    "generate": frozenset({"generate"}),
 }
 _ALL_ACTION_WORDS = frozenset().union(*_ACTION_WORDS.values())
 _BM25_WEIGHT = 3.5
@@ -75,6 +96,11 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
     "trigger": ("run",),
     "execute": ("run",),
     "fix": ("solution",),
+    "import": ("upsert", "bulk"),
+    "sync": ("upsert", "bulk"),
+    "upsert": ("upsert",),
+    "notetaker": ("meeting", "recording"),
+    "attendee": ("subscriber",),
     "similar": ("related",),
     "alike": ("related",),
     "parameter": ("param", "schema"),
@@ -139,6 +165,7 @@ _STOPWORDS = frozenset(
 _PREPOSITIONS = frozenset(
     "for of in on to from that which when with by across during under at so based".split()
 )
+_KEEP_ING = frozenset({"setting", "meeting", "something", "morning", "string", "thing"})
 _IRREGULAR = {
     "people": "people",
     "policies": "policy",
@@ -152,6 +179,17 @@ _IRREGULAR = {
 def _stem(word: str) -> str:
     if word in _IRREGULAR:
         return _IRREGULAR[word]
+    if len(word) > 6 and word.endswith("ing") and word not in _KEEP_ING:
+        root = word[:-3]
+        if len(root) > 2 and root[-1] == root[-2] and root[-1] not in "ls":
+            return root[:-1]
+        return (
+            root + "e"
+            if root.endswith(
+                ("ut", "at", "iz", "us", "dg", "ul", "rg", "nc", "rv", "iv", "ag", "ur", "ov", "rs")
+            )
+            else root
+        )
     if len(word) > 4 and word.endswith("ies"):
         return word[:-3] + "y"
     if len(word) > 4 and word.endswith(("sses", "shes", "ches", "xes")):
