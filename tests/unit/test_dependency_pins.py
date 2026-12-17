@@ -153,3 +153,16 @@ class TestPinHelpersReadWhatTheyClaim:
         # the guard would quietly compare nothing.
         with pytest.raises(AssertionError):
             _pyproject_pin("cryptography")
+
+
+def test_fastmcp_events_matches_the_fastmcp_pin():
+    """fastmcp-events exact-pins its fastmcp-slim; the two must move together."""
+    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    extra = data["project"]["optional-dependencies"]["events"]
+    dev_group = data["dependency-groups"]["dev"]
+
+    assert f"fastmcp-events=={_pyproject_pin('fastmcp[code-mode]')}" in extra
+    assert f"fastmcp-events=={_pyproject_pin('fastmcp[code-mode]')}" in [
+        entry.split()[0].rstrip(",") for entry in dev_group
+    ]
+    assert _locked_version("fastmcp-events") == _pyproject_pin("fastmcp[code-mode]")

@@ -480,6 +480,21 @@ To override the hosted or self-hosted default profile entirely, set `ROOTLY_MCP_
 
 To expose only a specific subset of MCP tools on a self-hosted deployment, set `ROOTLY_MCP_ENABLED_TOOLS` (or pass `--enabled-tools`) with a comma-separated allowlist of exact tool names, for example `list_incidents,get_incident,get_server_version`.
 
+### MCP events (experimental)
+
+The server can announce when an AI SRE investigation finishes, so a client does not have to poll `get_investigation`. This uses the MCP Events extension (SEP-3415), which is a beta and may change.
+
+```bash
+pip install 'rootly-mcp-server[events]'
+ROOTLY_MCP_ENABLE_EVENTS=1 rootly-mcp-server
+```
+
+It adds one event type, `investigation.finished`, which fires when an investigation completes, fails or is cancelled. Subscribe with no arguments for every investigation you can see, or narrow it with `investigation_id`, `alert_id` or `incident_id`. The event carries the status, outcome and a link only; call `get_investigation` for the summary and root cause. The server reads the investigations API with the caller's own token, so a client only sees what its token can see.
+
+Local servers offer poll and push delivery. Hosted servers offer poll only. Events are off by default and are not offered in Code Mode. The published Docker image does not include the `events` extra, so build your own image with `uv sync --extra events` if you want them there.
+
+An investigation that finishes before you subscribe is not replayed, so after subscribing to a specific run, call `get_investigation` once to catch one that already finished. Delivery latency is the server's poll interval (about 30 seconds). Each poll reads up to 250 recent investigations, newest created first, and looks back two hours, so an investigation that runs longer than two hours can be missed. If a poll hits the 250 limit while still inside that window, the batch is marked truncated. Claude Code needs v2.1.345 or later, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, and a permission mode other than bypass or plan.
+
 ### PostHog MCP analytics
 
 Hosted deployments send MCP telemetry to PostHog only. Setting

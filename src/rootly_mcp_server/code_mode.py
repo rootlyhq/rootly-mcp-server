@@ -984,6 +984,7 @@ def create_rootly_codemode_server(
         # A script is confirmed call by call, inside execute; execute itself and
         # the discovery tools only read the catalog or run what is confirmed.
         confirmation_exempt=CODE_MODE_TOOLS,
+        enable_events=False,
     )
     transform = build_code_mode_transform()
     mcp.add_transform(transform)

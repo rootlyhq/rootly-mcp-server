@@ -892,6 +892,18 @@ code-mode = [
 ]
 
 [[package]]
+name = "fastmcp-events"
+version = "4.2.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastmcp-slim", extra = ["mcp"] },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/54/5d/e14a40188f04f9d8df82812614d658d7f732a9a9a148fee9bfa910d816b0/fastmcp_events-4.2.7.tar.gz", hash = "sha256:c18fb575d9b180843b82d31f8882cac4485c4354cb2492dbb283890b2a08c9f3", size = 43025, upload-time = "2026-12-04T18:15:21.108Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ef/cb/44621a46e5f9f979cffa0633e8bf0db23b738ead8e78456379ad14dea9bf/fastmcp_events-4.2.7-py3-none-any.whl", hash = "sha256:1c5778240694b28ff5d4d7c4d334ce210c28b92d0f5dbc22e80bd59169b73588", size = 50831, upload-time = "2026-12-04T18:15:20.035Z" },
+]
+
+[[package]]
 name = "fastmcp-slim"
 version = "4.2.7"
 source = { registry = "https://pypi.org/simple" }
@@ -921,6 +933,13 @@ client = [
 ]
 code-mode = [
     { name = "pydantic-monty" },
+]
+mcp = [
+    { name = "exceptiongroup" },
+    { name = "httpx2" },
+    { name = "mcp" },
+    { name = "opentelemetry-api" },
+    { name = "starlette" },
 ]
 server = [
     { name = "beartype", marker = "python_full_version >= '3.15'" },
@@ -2326,11 +2345,15 @@ dev = [
     { name = "pip-audit" },
     { name = "types-requests" },
 ]
+events = [
+    { name = "fastmcp-events" },
+]
 
 [package.dev-dependencies]
 dev = [
     { name = "bandit" },
     { name = "detect-secrets" },
+    { name = "fastmcp-events" },
     { name = "jsonschema" },
     { name = "mypy" },
     { name = "pip" },
@@ -2356,6 +2379,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.3.3" },
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "fastmcp", extras = ["code-mode"], specifier = "==4.2.7" },
+    { name = "fastmcp-events", marker = "extra == 'events'", specifier = "==4.2.7" },
     { name = "httpx2", specifier = "==2.18.1" },
     { name = "idna", specifier = ">=3.15" },
     { name = "isort", marker = "extra == 'dev'", specifier = ">=5.0.0" },
@@ -2377,12 +2401,13 @@ requires-dist = [
     { name = "types-requests", marker = "extra == 'dev'", specifier = ">=2.32.0" },
     { name = "urllib3", specifier = ">=2.8.0" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["events", "dev"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "bandit", specifier = ">=1.7.0" },
     { name = "detect-secrets", specifier = ">=1.5.0" },
+    { name = "fastmcp-events", specifier = "==4.2.7" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mypy", specifier = ">=1.0.0" },
     { name = "pip", specifier = ">=26.2.0" },

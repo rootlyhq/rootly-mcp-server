@@ -124,6 +124,7 @@ def test_create_rootly_codemode_server_adds_code_mode_transform():
         tool_selection=False,
         confirmation_prompts=False,
         confirmation_exempt=CODE_MODE_TOOLS,
+        enable_events=False,
     )
 
 
