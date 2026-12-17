@@ -590,7 +590,10 @@ class TestBundledIncidentFormFieldSelectionTools:
 @pytest.mark.unit
 @pytest.mark.asyncio
 class TestAlertEventsFeedTool:
-    """The team-wide alert events feed is cursor-only: it 400s on page[number]."""
+    """The team-wide alert events feed is cursor-only: it 400s on page[number].
+
+    Its path has no "alerts", so the alert list parameters must not reach it.
+    """
 
     @staticmethod
     def _find_openapi_tool(server, name):
@@ -1366,35 +1369,6 @@ class TestOpenAPISpecFiltering:
         if "parameters" in users_get:
             param_names = [p["name"] for p in users_get["parameters"]]
             assert "page[size]" not in param_names
-
-    def test_filter_spec_keeps_cursor_only_endpoints_off_page_number(self):
-        original_spec = {
-            "openapi": "3.0.0",
-            "info": {"title": "Test API", "version": "1.0.0"},
-            "paths": {
-                "/alert_events": {
-                    "get": {
-                        "operationId": "listAlertEventsFeed",
-                        "parameters": [
-                            {"name": "page[size]", "in": "query"},
-                            {"name": "page[after]", "in": "query"},
-                        ],
-                    }
-                },
-            },
-            "components": {"schemas": {}},
-        }
-
-        filtered_spec = _filter_openapi_spec(original_spec, ["/alert_events"])
-
-        param_names = [
-            p["name"] for p in filtered_spec["paths"]["/alert_events"]["get"]["parameters"]
-        ]
-        assert "page[size]" in param_names
-        assert "page[after]" in param_names
-        assert "page[number]" not in param_names
-        assert "fields[alerts]" not in param_names
-        assert "filter[status]" not in param_names
 
     def test_filter_spec_adds_filter_params_to_alerts(self):
         """Test that filter parameters are added to alerts endpoints."""

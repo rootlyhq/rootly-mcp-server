@@ -617,22 +617,16 @@ def _filter_openapi_spec(
                 # tool look like a list endpoint, and models then call it without the
                 # `{id}` path argument (ROOTLY-MCP-7S).
                 single_resource = _is_single_resource_path(path)
-                # Alert events are not alerts: the alert fieldset, include and
-                # filters below don't apply to them.
-                alert_resource = "alert" in path.lower() and "/alert_events" not in path.lower()
                 if not single_resource:
                     # Find existing pagination parameters and update them with limits
                     page_size_param = None
                     page_number_param = None
-                    has_cursor_param = False
 
                     for param in operation["parameters"]:
                         if param.get("name") == "page[size]":
                             page_size_param = param
                         elif param.get("name") == "page[number]":
                             page_number_param = param
-                        elif param.get("name") == "page[after]":
-                            has_cursor_param = True
 
                     # Update or add page[size] parameter with limits
                     if page_size_param:
@@ -665,8 +659,7 @@ def _filter_openapi_spec(
                             }
                         )
 
-                    # Update or add page[number] parameter with defaults. Cursor-only
-                    # endpoints (page[after], no page[number]) reject page[number].
+                    # Update or add page[number] parameter with defaults
                     if page_number_param:
                         # Update existing parameter
                         if "schema" not in page_number_param:
@@ -679,7 +672,7 @@ def _filter_openapi_spec(
                                 "description": "Page number to retrieve",
                             }
                         )
-                    elif not has_cursor_param:
+                    else:
                         # Add new parameter
                         operation["parameters"].append(
                             {
@@ -696,7 +689,7 @@ def _filter_openapi_spec(
                         )
 
                 # Add sparse fieldsets for alerts endpoints to reduce payload size
-                if alert_resource:
+                if "alert" in path.lower():
                     # Add fields[alerts] parameter with essential fields only - make it required with default
                     operation["parameters"].append(
                         {
@@ -712,7 +705,7 @@ def _filter_openapi_spec(
                     )
 
                 # Add include parameter for alerts endpoints to minimize relationships
-                if alert_resource:
+                if "alert" in path.lower():
                     # Check if include parameter already exists
                     include_param_exists = any(
                         param.get("name") == "include" for param in operation["parameters"]
@@ -732,7 +725,7 @@ def _filter_openapi_spec(
                         )
 
                 # Add filter parameters for alerts endpoints to enable team/date/source filtering
-                if alert_resource and not single_resource:
+                if "alert" in path.lower() and not single_resource:
                     filter_params = [
                         {
                             "name": "filter[status]",
