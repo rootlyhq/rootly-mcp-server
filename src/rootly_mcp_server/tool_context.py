@@ -27,9 +27,9 @@ PER_TOOL_MAX_CHARS = 40_000
 # test fails. Re-record the baseline on purpose when growth is intended.
 SURFACE_GROWTH_TOLERANCE = 0.05
 
-# hosted_core is what a client gets with no selection (core plus search_tools /
-# call_tool); hosted_full is ?toolsets=all (every tool listed).
-SURFACES = ("hosted_core", "hosted_full", "hosted_slim", "self_hosted", "code_mode")
+# hosted_default is what a client gets with no selection (search_tools and
+# call_tool only); hosted_full is ?toolsets=all (every tool listed).
+SURFACES = ("hosted_default", "hosted_full", "hosted_slim", "self_hosted", "code_mode")
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,7 @@ def _build_surface(surface: str) -> Any:
     from .server import create_rootly_mcp_server
     from .server_defaults import DEFAULT_HOSTED_ENABLED_TOOLS
 
-    if surface == "hosted_core":
+    if surface == "hosted_default":
         return create_rootly_mcp_server(hosted=True, enable_write_tools=True)
     if surface == "hosted_full":
         os.environ["ROOTLY_MCP_TOOLSETS"] = "all"

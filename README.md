@@ -23,16 +23,19 @@ Use the hosted MCP server. No local installation required.
 
 ### Toolsets
 
-Every client loads the whole tool list into the model's context, and every public Rootly API operation is a tool: listing them all costs about 190k tokens. So a connection lists **`core`** (about 30 tools, 11k tokens) plus two discovery tools, and reaches everything else on demand:
+Every client loads the whole tool list into the model's context, and every public Rootly API operation is a tool: listing them all costs about 190k tokens. So there are three ways in, and none of them lists the whole catalog:
 
 - **`search_tools`**: describe the task ("post an update to a status page"); returns matching tools with their parameters
 - **`call_tool`**: runs a tool found that way, by its exact name
+- **Code Mode** (`/mcp-codemode`): the model writes a short script that finds and chains tools in one step; best for multi-step work
+
+A connection to `/mcp` lists only `search_tools` and `call_tool` (2 tools, under 1k tokens) and reaches every tool through them.
 
 Tools are grouped into **toolsets**. Add `?toolsets=` to list a toolset's tools directly, or `?toolsets=all` for the previous behaviour (every tool listed).
 
 | Toolset | What it covers |
 |---|---|
-| `core` (default) | Everyday incident response: find and update incidents, alerts, who is on call, plus `search_tools` and `call_tool` (~30 tools) |
+| `core` | Everyday incident response: find and update incidents, alerts, who is on call (~30 tools) |
 | `incidents` | Action items, events, roles, retrospectives, form field selections, meeting recordings |
 | `alerts` | Alerts, alert sources, routes and routing rules, urgencies, heartbeats, live call routers |
 | `oncall` | Schedules, rotations, shifts, overrides, escalation policies and paths |
@@ -55,7 +58,7 @@ Tools are grouped into **toolsets**. Add `?toolsets=` to list a toolset's tools 
 - **Everything listed:** `?toolsets=all` (about 650 tools)
 - **Read-only:** add `readonly=true` (or `X-MCP-Readonly: true`), e.g. `?toolsets=all&readonly=true`. Any value other than `false`/`0`/`no`/`off` turns it on. Write tools are hidden and refused, and the server also refuses any non-GET request to the Rootly API on that connection. It is a per-connection guard; for a hard guarantee, connect with a Rootly API key whose role cannot write
 - **Deprecated: `?tool_profile=` and `X-Rootly-Tool-Profile`.** They still work (`full`/`all` mean `?toolsets=all`; `slim` keeps its fixed ~85-tool list) and will be removed; switch to `?toolsets=`. Each use is logged so remaining clients can be found
-- **Server-wide default:** `ROOTLY_MCP_TOOLSETS=core,alerts` sets what a client gets with no selection (default `core`); `ROOTLY_MCP_HOSTED_TOOL_PROFILE=slim` makes slim the default instead
+- **Server-wide default:** `ROOTLY_MCP_TOOLSETS=core,alerts` sets what a client gets with no selection (default: `search_tools` and `call_tool` only); `ROOTLY_MCP_HOSTED_TOOL_PROFILE=slim` makes slim the default instead
 - **Exact custom override:** `ROOTLY_MCP_ENABLED_TOOLS=...` replaces toolsets entirely
 
 Toolsets decide what is listed, not what may run: a tool outside the selection is found with `search_tools` and run with `call_tool` (or by its name), and the server instructions say so. `readonly=true` does decide what may run: on a read-only connection `search_tools` returns read-only tools and a write is refused. Code Mode (`/mcp-codemode`) always has the full catalog; `readonly=true` applies there too, to every tool a script calls. `readonly` also applies under the slim profile and `ROOTLY_MCP_ENABLED_TOOLS`.
@@ -463,9 +466,9 @@ A **Global API Key** is recommended for organization-wide queries and for action
 Choose one transport per server process:
 
 - **Streamable HTTP** endpoint path: `/mcp`
-- **Code Mode (experimental)** endpoint path: `/mcp-codemode` with `--transport both` in hosted mode. One `execute` call may make at most 50 tool calls; set `ROOTLY_CODE_MODE_MAX_TOOL_CALLS` to a positive integer to change that.
+- **Code Mode** endpoint path: `/mcp-codemode` with `--transport both` in hosted mode. One `execute` call may make at most 50 tool calls; set `ROOTLY_CODE_MODE_MAX_TOOL_CALLS` to a positive integer to change that.
 
-- Hosted default: `core` plus `search_tools` / `call_tool`; `?toolsets=all` lists every tool (see [Toolsets](#toolsets))
+- Hosted default: `search_tools` / `call_tool` only; `?toolsets=core` lists the everyday tools, `?toolsets=all` every tool (see [Toolsets](#toolsets))
 - Hosted slim profile (deprecated): about 85 high-usage tools via `?tool_profile=slim`
 - Self-hosted default: the same (`ROOTLY_MCP_TOOLSETS=all` lists every tool)
 
@@ -579,7 +582,7 @@ The full surface exposes about 650 tools. [Toolsets](#toolsets) cover most needs
 *Essential tools for emergency responders and incident commanders*
 
 ```bash
-ROOTLY_MCP_ENABLED_TOOLS="list_incidents,get_incident,create_incident,update_incident,search_incidents,find_related_incidents,suggest_solutions,create_incident_action_item,list_incident_action_items,update_incident_form_field_selection,list_teams,get_current_user,list_services,list_severities,get_alert,list_alerts,get_alert_by_short_id,list_escalation_policies,get_escalation_policy,list_on_call_roles,list_schedules,get_schedule_shifts,get_oncall_handoff_summary,get_shift_incidents,list_endpoints"
+ROOTLY_MCP_ENABLED_TOOLS="list_incidents,get_incident,create_incident,update_incident,search_incidents,find_related_incidents,suggest_solutions,create_incident_action_item,list_incident_action_items,update_incident_form_field_selection,list_teams,get_current_user,list_services,list_severities,get_alert,list_alerts,get_alert_by_short_id,list_escalation_policies,get_escalation_policy,list_on_call_roles,list_schedules,get_schedule_shifts,get_oncall_handoff_summary,get_shift_incidents"
 ```
 
 ### 📅 On-Call Management (33 tools)
@@ -593,7 +596,7 @@ ROOTLY_MCP_ENABLED_TOOLS="list_schedules,get_schedule,update_schedule,get_schedu
 *For platform teams setting up observability*
 
 ```bash
-ROOTLY_MCP_ENABLED_TOOLS="list_alerts,get_alert,get_alert_by_short_id,create_alert_group,update_alert_group,list_alert_groups,create_alert_route,update_alert_route,list_alert_routes,get_alert_route,list_alert_events,get_alert_event,update_alert_event,create_heartbeat,update_heartbeat,list_heartbeats,get_heartbeat,create_pulse,update_pulse,list_pulses,get_pulse,create_dashboard,update_dashboard,list_dashboards,get_dashboard,create_dashboard_panel,update_dashboard_panel,list_status_pages,get_status_page,update_status_page,list_status_page_templates,get_status_page_template,list_communications_templates,update_communications_template,create_live_call_router,update_live_call_router,list_services,list_teams,get_current_user,list_environments,list_severities,list_endpoints"
+ROOTLY_MCP_ENABLED_TOOLS="list_alerts,get_alert,get_alert_by_short_id,create_alert_group,update_alert_group,list_alert_groups,create_alert_route,update_alert_route,list_alert_routes,get_alert_route,list_alert_events,get_alert_event,update_alert_event,create_heartbeat,update_heartbeat,list_heartbeats,get_heartbeat,create_pulse,update_pulse,list_pulses,get_pulse,create_dashboard,update_dashboard,list_dashboards,get_dashboard,create_dashboard_panel,update_dashboard_panel,list_status_pages,get_status_page,update_status_page,list_status_page_templates,get_status_page_template,list_communications_templates,update_communications_template,create_live_call_router,update_live_call_router,list_services,list_teams,get_current_user,list_environments,list_severities"
 ```
 
 ### 📋 Post-Incident Analysis (30 tools)
@@ -607,7 +610,7 @@ ROOTLY_MCP_ENABLED_TOOLS="get_incident,update_incident,find_related_incidents,su
 *For leadership and metrics teams (read-only focus)*
 
 ```bash
-ROOTLY_MCP_ENABLED_TOOLS="list_incidents,search_incidents,collect_incidents,list_teams,list_services,list_schedules,get_oncall_shift_metrics,get_shift_incidents,list_dashboards,get_dashboard,list_alerts,list_heartbeats,list_pulses,get_current_user,list_endpoints"
+ROOTLY_MCP_ENABLED_TOOLS="list_incidents,search_incidents,collect_incidents,list_teams,list_services,list_schedules,get_oncall_shift_metrics,get_shift_incidents,list_dashboards,get_dashboard,list_alerts,list_heartbeats,list_pulses,get_current_user"
 ```
 
 ### Multiple MCP Instances for Different Teams
@@ -671,7 +674,7 @@ You can run multiple MCP instances with different tool subsets:
 
 The default tool surface depends on deployment profile:
 
-- Hosted and self-hosted default: about **30 tools** listed (`core`, with `search_tools` and `call_tool` reaching the rest)
+- Hosted and self-hosted default: **2 tools** listed (`search_tools` and `call_tool`, which reach every tool)
 - `?toolsets=all`: about **650 tools** listed
 - Hosted slim profile (deprecated): about **85 tools**
 
@@ -691,7 +694,7 @@ The default tool surface depends on deployment profile:
 - `get_oncall_shift_metrics`
 - `get_server_version`
 - `get_shift_incidents`
-- `list_endpoints`
+- `list_endpoints` (deprecated: use `search_tools`; removed in the next major release)
 - `list_investigations`
 - `list_incidents`
 - `list_shifts`

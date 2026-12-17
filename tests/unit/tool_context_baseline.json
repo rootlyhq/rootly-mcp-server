@@ -1,22 +1,22 @@
 {
-  "hosted_core": {
-    "tools": 30,
-    "chars": 43485
+  "hosted_default": {
+    "tools": 2,
+    "chars": 1543
   },
   "hosted_full": {
     "tools": 646,
-    "chars": 845982
+    "chars": 846065
   },
   "hosted_slim": {
     "tools": 84,
-    "chars": 169793
+    "chars": 169876
   },
   "self_hosted": {
-    "tools": 30,
-    "chars": 43485
+    "tools": 2,
+    "chars": 1543
   },
   "code_mode": {
     "tools": 5,
-    "chars": 4461
+    "chars": 4683
   }
 }

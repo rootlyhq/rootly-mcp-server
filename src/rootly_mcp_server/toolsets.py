@@ -365,18 +365,18 @@ def _readonly_requested(raw: str | None) -> bool:
 
 
 def default_toolsets(*, hosted: bool) -> frozenset[str]:
-    """The selection when a request names none: ``core`` (plus search_tools and
-    call_tool, which reach every other tool), unless the operator sets
-    ROOTLY_MCP_TOOLSETS.
+    """The selection when a request names none: no toolset, so only search_tools
+    and call_tool are listed and every tool is reached through them, unless the
+    operator sets ROOTLY_MCP_TOOLSETS.
 
-    Listing every tool costs a client ~200k tokens per conversation; core is
-    ~10k and covers most incident work. ``?toolsets=all`` lists everything.
+    Listing every tool costs a client ~200k tokens per conversation; the two
+    discovery tools cost ~2k. ``?toolsets=core`` or ``?toolsets=all`` list more.
     """
     del hosted  # same default on both; kept so a future per-deployment default is one line
     configured = parse_toolsets(os.getenv(TOOLSETS_ENV))
     if configured is not None:
         return configured
-    return frozenset({CORE})
+    return frozenset()
 
 
 def selection_from_request(
@@ -415,7 +415,7 @@ def describe_toolsets(names: Iterable[str] = ()) -> str:
     return "; ".join(f"{name}: {TOOLSETS[name]}" for name in wanted if name in TOOLSETS)
 
 
-def server_instructions(default: Iterable[str] = (CORE,)) -> str:
+def server_instructions(default: Iterable[str] = ()) -> str:
     """MCP ``instructions``: what is listed and how to reach the rest.
 
     Sent once per session, so a model that needs an unlisted tool searches for
@@ -424,13 +424,17 @@ def server_instructions(default: Iterable[str] = (CORE,)) -> str:
     """
     loaded = sorted(default)
     groups = "; ".join(f"`{name}` ({description})" for name, description in TOOLSETS.items())
-    return (
-        "Rootly tools are grouped into toolsets. Unless the connection URL says "
-        "otherwise, only "
+    listed = (
+        "only `search_tools` and `call_tool` are listed"
+        if not loaded
+        else "only "
         + ", ".join(f"`{name}`" for name in loaded)
-        + f" {'is' if len(loaded) == 1 else 'are'} listed. Every other Rootly API "
-        "operation is still available: find it with `search_tools` (describe the task) "
-        "and run it with `call_tool`. All toolsets: "
+        + f" {'is' if len(loaded) == 1 else 'are'} listed, with `search_tools` and `call_tool`"
+    )
+    return (
+        f"Every Rootly API operation is a tool. Unless the connection URL says otherwise, "
+        f"{listed}: describe the task to `search_tools`, then run the tool it finds with "
+        "`call_tool`. Tools are grouped into toolsets: "
         f"{groups}. To list a toolset's tools directly, add ?toolsets=<names> to the "
         "server URL (e.g. https://mcp.rootly.com/mcp?toolsets=core,status_pages, or "
         "?toolsets=all for everything) or send the X-MCP-Toolsets header. "

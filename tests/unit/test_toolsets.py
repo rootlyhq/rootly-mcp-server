@@ -13,6 +13,7 @@ from rootly_mcp_server.toolsets import (
     ALL,
     CORE,
     CORE_TOOLS,
+    DISCOVERY_TOOLS,
     TOOLSETS,
     ToolSelection,
     parse_toolsets,
@@ -52,13 +53,13 @@ def test_every_tool_belongs_to_a_known_toolset(token, hosted):
     assert set(placed.values()) <= set(TOOLSETS)
 
 
-async def test_hosted_default_lists_core_and_the_search_tools(token):
-    # A connection with no ?toolsets= lists core plus search_tools / call_tool,
-    # which reach the rest; ?toolsets=all lists everything.
+async def test_hosted_default_lists_only_the_search_tools(token):
+    # A connection with no ?toolsets= lists search_tools / call_tool, which reach
+    # every tool; ?toolsets=core lists core, ?toolsets=all lists everything.
     server = create_rootly_mcp_server(hosted=True, enable_write_tools=True)
 
-    assert await _names(server) == set(CORE_TOOLS)
-    assert {"search_tools", "call_tool"} <= set(CORE_TOOLS)
+    assert await _names(server) == set(DISCOVERY_TOOLS)
+    assert await _names(server, ToolSelection(frozenset({CORE}))) == set(CORE_TOOLS)
     assert len(await _names(server, ToolSelection(frozenset({ALL})))) > 500
 
 
@@ -72,7 +73,7 @@ async def test_env_default_core_narrows_the_hosted_surface(token, monkeypatch):
 async def test_self_hosted_default_matches_hosted(token):
     server = create_rootly_mcp_server(hosted=False, enable_write_tools=True)
 
-    assert await _names(server) == set(CORE_TOOLS)
+    assert await _names(server) == set(DISCOVERY_TOOLS)
 
 
 @pytest.mark.parametrize("hosted", [True, False])
@@ -243,15 +244,16 @@ async def test_readonly_drops_every_write(token):
     assert not {"create_incident", "update_incident", "create_alert_route"} & names
 
 
-async def test_readonly_alone_narrows_the_default(token):
+async def test_readonly_narrows_a_selection(token):
     server = create_rootly_mcp_server(hosted=True, enable_write_tools=True)
 
-    default = await _names(server)
-    names = await _names(server, ToolSelection(frozenset(), readonly=True))
+    core = await _names(server, ToolSelection(frozenset({CORE})))
+    names = await _names(server, ToolSelection(frozenset({CORE}), readonly=True))
 
-    assert names and names < default
+    assert names and names < core
     assert {"list_incidents", "search_tools", "call_tool"} <= names
     assert not {"create_incident", "update_incident"} & names
+    assert await _names(server, ToolSelection(frozenset(), readonly=True)) == set(DISCOVERY_TOOLS)
 
 
 async def test_a_tool_outside_the_selection_still_runs(token, stub_rootly_api):
@@ -327,7 +329,7 @@ def test_code_mode_lists_its_meta_tools_unfiltered(token):
 def test_instructions_only_when_the_default_hides_tools(token, monkeypatch):
     for hosted in (True, False):
         instructions = create_rootly_mcp_server(hosted=hosted).instructions
-        assert instructions and "only `core` is listed" in instructions
+        assert instructions and "only `search_tools` and `call_tool` are listed" in instructions
         assert "`search_tools`" in instructions and "`call_tool`" in instructions
 
     # `all` hides nothing, so no instructions (no cost to anyone).
@@ -386,8 +388,8 @@ def test_env_sets_the_default(monkeypatch):
     monkeypatch.setenv("ROOTLY_MCP_TOOLSETS", "alerts,oncall")
     assert toolsets.default_toolsets(hosted=True) == {"alerts", "oncall"}
     monkeypatch.setenv("ROOTLY_MCP_TOOLSETS", "bogus")
-    assert toolsets.default_toolsets(hosted=True) == {CORE}
-    assert toolsets.default_toolsets(hosted=False) == {CORE}
+    assert toolsets.default_toolsets(hosted=True) == frozenset()
+    assert toolsets.default_toolsets(hosted=False) == frozenset()
 
 
 async def test_toolsets_query_param_reaches_the_filter_over_http(token):
@@ -430,7 +432,7 @@ async def test_toolsets_query_param_reaches_the_filter_over_http(token):
         )
         return {tool["name"] for tool in payload["result"]["tools"]}
 
-    assert await listed("/mcp") == set(CORE_TOOLS)
+    assert await listed("/mcp") == set(DISCOVERY_TOOLS)
     assert len(await listed("/mcp?toolsets=all")) > 500
     assert await listed("/mcp?toolsets=core") == set(CORE_TOOLS)
     alerts = await listed("/mcp?toolsets=alerts")

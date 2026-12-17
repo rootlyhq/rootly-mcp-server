@@ -1625,7 +1625,9 @@ def create_rootly_mcp_server(
         ),
     )
     def list_endpoints() -> list:
-        """List all available Rootly API endpoints with their descriptions."""
+        """Deprecated: use search_tools to find the tool for a task. Lists every Rootly
+        API endpoint with its description; removed in the next major release."""
+        logger.info("deprecated_tool_called tool=list_endpoints replacement=search_tools")
         endpoints = []
         for path, path_item in filtered_spec.get("paths", {}).items():
             for method, operation in path_item.items():
