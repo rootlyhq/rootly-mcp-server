@@ -2,6 +2,8 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from rootly_mcp_server.server_defaults import (
     DEFAULT_ALLOWED_PATHS,
     DEFAULT_HOSTED_ENABLED_TOOLS,
@@ -167,97 +169,117 @@ class TestServerDefaultsModule:
             assert resolve_write_tools_enabled(None) is True
 
 
-class TestAllowedPathsMatchTheApi:
-    """An allowlist entry that matches no API path is dropped in silence.
+class TestAllowlistComesFromTheSpec:
+    """Every public API path is a tool unless it is deliberately excluded.
 
-    That is how the written retrospective went unexposed: it was listed three
-    times as `postmortem_templates`, `incidents/{id}/postmortems` and
-    `incident_postmortems/{id}`, while the API calls the resource
-    `post_mortems`. Nothing failed, no tool appeared, and it looked deliberate.
+    The hand-kept allowlist drifted from the API: entries such as
+    `/communications_groups` matched no path (the API says
+    `/communications/groups`), so those endpoints never became tools and
+    nothing failed. The list is now read from the bundled spec.
     """
 
-    # Entries that still match nothing. Left in place rather than guessed at:
-    # some may be resources the bundled spec has not caught up with. Listed so
-    # the next wrong entry fails this test instead of joining them.
-    KNOWN_UNMATCHED = frozenset(
-        {
-            "/communications_groups",
-            "/communications_groups/{id}",
-            "/communications_stages",
-            "/communications_stages/{id}",
-            "/communications_templates",
-            "/communications_templates/{id}",
-            "/communications_types",
-            "/communications_types/{id}",
-            "/form_field_placement_conditions",
-            "/form_field_placements",
-            "/form_set_conditions",
-            "/incident_events/{id}",
-            "/incident_status_pages/{id}",
-            "/incident_sub_statuses",
-            "/incidents/{incident_id}/status_pages",
-            "/playbook_tasks",
-            "/status_page_templates",
-            "/status_page_templates/{id}",
-            "/user_email_addresses/{id}",
-            "/user_notification_rules/{id}",
-            "/user_phone_numbers/{id}",
-        }
-    )
-
     @staticmethod
-    def _api_paths() -> set[str]:
+    def _spec_paths() -> list[str]:
         import json
         from pathlib import Path
 
-        from rootly_mcp_server.spec_transform import _normalize_path_template as norm
-
         spec_path = Path(__file__).parents[2] / "src/rootly_mcp_server/data/swagger.json"
-        spec = json.loads(spec_path.read_text())
-        # Entries are written without the version prefix the spec carries.
-        return {norm(p.removeprefix("/v1")) for p in spec["paths"]}
+        return list(json.loads(spec_path.read_text())["paths"])
 
-    def test_no_new_unmatched_entries(self):
-        from rootly_mcp_server.server_defaults import DEFAULT_WRITE_ALLOWED_PATHS
-        from rootly_mcp_server.spec_transform import _normalize_path_template as norm
+    def test_every_path_is_allowed_or_excluded(self):
+        from rootly_mcp_server.server_defaults import is_excluded
 
-        real = self._api_paths()
-        entries = set(DEFAULT_ALLOWED_PATHS) | set(DEFAULT_WRITE_ALLOWED_PATHS)
-        unmatched = {p for p in entries if norm(p) not in real}
-        assert unmatched - self.KNOWN_UNMATCHED == set(), (
-            "These allowlist entries match no API path, so they expose nothing: "
-            f"{sorted(unmatched - self.KNOWN_UNMATCHED)}"
-        )
+        allowed = set(DEFAULT_ALLOWED_PATHS)
+        for path in self._spec_paths():
+            assert (path.removeprefix("/v1") in allowed) != is_excluded(path), path
 
-    def test_the_known_list_has_not_gone_stale(self):
-        # A fixed entry must leave this list, or it hides the next mistake.
-        from rootly_mcp_server.server_defaults import DEFAULT_WRITE_ALLOWED_PATHS
-        from rootly_mcp_server.spec_transform import _normalize_path_template as norm
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/v1/api_keys/{id}/rotate",
+            "/v1/authorizations",
+            "/v1/secrets/{id}",
+            "/v1/roles",
+            "/v1/incident_permission_sets/{incident_permission_set_id}/booleans",
+            "/v1/webhooks/endpoints/{id}",
+            "/v1/webhooks/deliveries/{id}/deliver",
+            "/v1/on_call_pay_reports/{id}/regenerate",
+            "/v1/ip_allowlist",
+            "/v1/verified_domains",
+            "/v1/status-page-saml-configurations/{id}",
+            "/v1/private_agents/enrollment_tokens",
+            "/v1/edge_connectors/{edge_connector_id}/actions/{action_id}/runs",
+            "/v1/ai/automations/{id}/triggers/{trigger_id}/webhook_secret",
+        ],
+    )
+    def test_sensitive_paths_are_tools_that_always_confirm(self, path):
+        from rootly_mcp_server.server_defaults import is_excluded, is_sensitive
 
-        real = self._api_paths()
-        entries = set(DEFAULT_ALLOWED_PATHS) | set(DEFAULT_WRITE_ALLOWED_PATHS)
-        unmatched = {p for p in entries if norm(p) not in real}
-        assert self.KNOWN_UNMATCHED - unmatched == set(), (
-            "These now match an API path or were removed; drop them from "
-            f"KNOWN_UNMATCHED: {sorted(self.KNOWN_UNMATCHED - unmatched)}"
-        )
+        assert is_sensitive(path)
+        assert not is_excluded(path)
 
-    def test_the_retrospective_document_is_reachable(self):
-        # The point of the change: the collection of written retrospectives.
+    def test_superseded_routing_rules_are_never_tools(self):
+        from rootly_mcp_server.server_defaults import is_excluded
+
+        assert is_excluded("/v1/alert_routing_rules/{id}")
+        assert "/alert_routing_rules" not in DEFAULT_ALLOWED_PATHS
+
+    def test_sensitivity_is_by_prefix_so_new_sub_resources_confirm_too(self):
+        from rootly_mcp_server.server_defaults import is_sensitive
+
+        assert is_sensitive("/v1/secrets/{id}/versions")
+        assert not is_sensitive("/v1/secrets_report")
+
+    def test_editing_or_removing_a_user_is_sensitive_but_reading_is_not(self):
+        from rootly_mcp_server.server_defaults import is_sensitive
+
+        assert is_sensitive("/v1/users/{id}", "put")
+        assert is_sensitive("/v1/users/{id}", "delete")
+        assert not is_sensitive("/v1/users/{id}", "get")
+        assert not is_sensitive("/v1/users/{user_id}/phone_numbers", "post")
+
+    def test_a_streaming_operation_is_never_a_tool(self):
+        from rootly_mcp_server.server_defaults import streams
+        from rootly_mcp_server.spec_transform import _filter_openapi_spec
+
+        stream = {"responses": {"200": {"content": {"text/event-stream": {}}}}}
+        plain = {"responses": {"200": {"content": {"application/vnd.api+json": {}}}}}
+        assert streams(stream) and not streams(plain)
+        spec = {"paths": {"/v1/chat": {"post": stream}, "/v1/items": {"get": plain}}}
+        filtered = _filter_openapi_spec(spec, ["/v1/chat", "/v1/items"])
+        assert filtered["paths"].get("/v1/chat", {}) == {}
+        assert "get" in filtered["paths"]["/v1/items"]
+
+    def test_the_retrospective_document_is_reachable_and_editable(self):
+        from rootly_mcp_server.server_defaults import is_excluded
+
         assert "/post_mortems" in DEFAULT_ALLOWED_PATHS
         assert "/retrospective_processes" in DEFAULT_ALLOWED_PATHS
+        # get_incident_retrospective reads the single document; the generated
+        # GET would be a second tool for it, named like a list.
+        assert is_excluded("/v1/post_mortems/{id}", "get")
+        assert not is_excluded("/v1/post_mortems/{id}", "put")
 
-    def test_the_single_document_path_is_not_a_tool_of_its_own(self):
-        # get_incident_retrospective calls /post_mortems/{id} directly. Listing
-        # it would add a second tool for the same document, named
-        # `list_incident_postmortem` by the API's operationId -- a by-id fetch
-        # that reads as a list.
-        assert "/post_mortems/{id}" not in DEFAULT_ALLOWED_PATHS
+    def test_superseded_paths_are_dropped_even_when_allowlisted(self):
+        from rootly_mcp_server.spec_transform import _filter_openapi_spec
 
-    def test_the_retrospective_document_stays_read_only(self):
-        from rootly_mcp_server.server_defaults import DEFAULT_WRITE_ALLOWED_PATHS
-
-        assert "/post_mortems/{id}" not in DEFAULT_WRITE_ALLOWED_PATHS
+        spec = {
+            "paths": {
+                "/v1/alert_routing_rules": {"get": {"operationId": "listAlertRoutingRules"}},
+                "/v1/post_mortems/{id}": {
+                    "get": {"operationId": "getPostMortem"},
+                    "put": {"operationId": "updatePostMortem"},
+                },
+            },
+            "components": {"schemas": {}},
+        }
+        filtered = _filter_openapi_spec(
+            spec,
+            ["/v1/alert_routing_rules", "/v1/post_mortems/{id}"],
+            write_allowed_paths=["/v1/post_mortems/{id}"],
+        )
+        assert set(filtered["paths"]) == {"/v1/post_mortems/{id}"}
+        assert set(filtered["paths"]["/v1/post_mortems/{id}"]) == {"put"}
 
 
 def test_deprecated_operations_are_never_tools():

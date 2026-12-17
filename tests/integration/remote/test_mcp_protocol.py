@@ -25,16 +25,16 @@ async def client():
         yield mcp_client
 
 
-async def test_tools_list_advertises_core_tools(client):
+async def test_tools_list_advertises_the_entry_points(client):
     names = {tool.name for tool in await client.list_tools()}
 
-    assert len(names) >= 20
-    assert {"get_current_user", "search_incidents", "list_endpoints"} <= names
+    assert {"search_tools", "call_tool"} <= names
+    assert len(names) <= 5
 
 
 async def test_local_tool_call(client):
-    """list_endpoints never reaches the Rootly API, so this exercises only the server."""
-    result = await client.call_tool("list_endpoints", {})
+    """search_tools never reaches the Rootly API, so this exercises only the server."""
+    result = await client.call_tool("search_tools", {"query": "list incidents"})
 
     assert not result.is_error
 

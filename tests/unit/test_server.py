@@ -337,8 +337,8 @@ class TestBundledIncidentFormFieldSelectionTools:
         assert "create_incident_action_item" in tool_names
         assert "create_incident_form_field_selection" in tool_names
         assert "update_incident_form_field_selection" in tool_names
-        # Delete operations are still restricted
-        assert "delete_incident_form_field_selection" not in tool_names
+        # Every public delete is a tool when writes are on
+        assert "delete_incident_form_field_selection" in tool_names
 
     async def test_default_server_shows_workflow_write_tools(self, mock_environment_token):
         server = create_rootly_mcp_server(hosted=False)
@@ -353,8 +353,8 @@ class TestBundledIncidentFormFieldSelectionTools:
         # Write tools should also be present by default
         assert "create_workflow_task" in tool_names
         assert "update_workflow_task" in tool_names
-        # Delete operations are still restricted
-        assert "delete_workflow_task" not in tool_names
+        # Every public delete is a tool when writes are on
+        assert "delete_workflow_task" in tool_names
 
     async def test_default_server_shows_additional_read_and_write_tools(
         self, mock_environment_token
@@ -438,10 +438,10 @@ class TestBundledIncidentFormFieldSelectionTools:
         assert "update_catalog_property" in tool_names
         assert "create_dashboard_panel" in tool_names
         assert "update_dashboard_panel" in tool_names
-        assert "delete_alert_event" not in tool_names
-        assert "delete_catalog_property" not in tool_names
-        assert "delete_catalog_entity_property" not in tool_names
-        assert "delete_dashboard_panel" not in tool_names
+        assert "delete_alert_event" in tool_names
+        assert "delete_catalog_property" in tool_names
+        assert "delete_catalog_entity_property" not in tool_names  # deprecated by the API
+        assert "delete_dashboard_panel" in tool_names
 
     async def test_enable_write_tools_exposes_curated_generated_write_tools(
         self, mock_environment_token
@@ -478,13 +478,13 @@ class TestBundledIncidentFormFieldSelectionTools:
         assert "update_alert" in tool_names
         assert "update_alert_group" in tool_names
         assert "update_workflow_form_field_condition" in tool_names
-        assert "update_user" not in tool_names
-        assert "delete_schedule" not in tool_names
-        assert "delete_schedule_rotation" not in tool_names
-        assert "delete_escalation_policy" not in tool_names
-        assert "delete_escalation_path" not in tool_names
-        assert "delete_escalation_level" not in tool_names
-        assert "delete_workflow_task" not in tool_names
+        assert "update_user" in tool_names  # sensitive: confirmed on every call
+        assert "delete_schedule" in tool_names
+        assert "delete_schedule_rotation" in tool_names
+        assert "delete_escalation_policy" in tool_names
+        assert "delete_escalation_path" in tool_names
+        assert "delete_escalation_level" in tool_names
+        assert "delete_workflow_task" in tool_names
 
     async def test_hosted_server_exposes_full_surface_by_default(self, mock_environment_token):
         server = create_rootly_mcp_server(hosted=True)
@@ -503,7 +503,7 @@ class TestBundledIncidentFormFieldSelectionTools:
         assert "search_incidents" in tool_names
         assert "create_workflow_task" in tool_names
         assert "update_workflow_task" in tool_names
-        assert "delete_workflow_task" not in tool_names
+        assert "delete_workflow_task" in tool_names
 
     async def test_hosted_slim_profile_matches_curated_allowlist(self, mock_environment_token):
         from rootly_mcp_server.server_defaults import canonicalize_tool_names
@@ -1566,10 +1566,10 @@ class TestDefaultConfiguration:
         assert "teams" in path_strings
         assert "/schedules/{schedule_id}/schedule_rotations" in DEFAULT_ALLOWED_PATHS
         assert "/escalation_policies" in DEFAULT_ALLOWED_PATHS
-        assert "/escalation_paths/{escalation_policy_path_id}" in DEFAULT_ALLOWED_PATHS
-        assert "/escalation_policies/{escalation_policy_id}" in DEFAULT_DELETE_ALLOWED_PATHS
-        assert "/escalation_paths/{escalation_policy_path_id}" in DEFAULT_DELETE_ALLOWED_PATHS
-        assert "/escalation_levels/{escalation_level_id}" in DEFAULT_DELETE_ALLOWED_PATHS
+        assert "/escalation_paths/{id}" in DEFAULT_ALLOWED_PATHS
+        assert "/escalation_policies/{id}" in DEFAULT_DELETE_ALLOWED_PATHS
+        assert "/escalation_paths/{id}" in DEFAULT_DELETE_ALLOWED_PATHS
+        assert "/escalation_levels/{id}" in DEFAULT_DELETE_ALLOWED_PATHS
 
     def test_default_swagger_url(self):
         """Test that default swagger URL is properly defined."""

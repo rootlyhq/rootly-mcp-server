@@ -176,7 +176,7 @@ class TestHTTPMethodsWithHeaders:
             client.client = mock_httpx_client
 
             await client.patch(
-                "/v1/incidents/123",
+                "/v1/alert_routes/123",
                 headers={"Content-Type": "application/json"},
                 json={"status": "resolved"},
             )

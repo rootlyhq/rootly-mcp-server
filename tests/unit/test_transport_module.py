@@ -567,7 +567,7 @@ class TestTransportModule:
     async def test_authenticated_client_preserves_non_envelope_payload_on_update_requests(self):
         response = httpx2.Response(
             200,
-            request=httpx2.Request("PATCH", "https://api.rootly.com/v1/workflows/wf-1"),
+            request=httpx2.Request("PUT", "https://api.rootly.com/v1/workflows/wf-1"),
             content=b'{"data":{"id":"wf-1"}}',
         )
 
@@ -578,7 +578,7 @@ class TestTransportModule:
             client.client.request = AsyncMock(return_value=response)
 
             await client.request(
-                "PATCH",
+                "PUT",
                 "/v1/workflows/wf-1",
                 json={"data": {"type": "workflows", "attributes": {"name": "Updated"}}},
             )

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from pathlib import Path
 
-from .spec_transform import to_snake_case
+from .spec_transform import _normalize_path_template, to_snake_case
 
 # Set up logger
 logger = logging.getLogger(__name__)
@@ -279,419 +281,111 @@ def enabled_tools_from_env(
     return None
 
 
-# Default allowed API paths
-DEFAULT_ALLOWED_PATHS = [
-    "/incidents",
-    "/incidents/{incident_id}/alerts",
-    "/alerts",
-    "/alerts/{id}",
-    "/alerts/{id}/acknowledge",
-    "/alerts/{id}/resolve",
-    "/alerts/{id}/escalate",
-    "/severities",
-    "/severities/{severity_id}",
-    "/teams",
-    "/teams/{team_id}",
-    "/services",
-    "/services/{service_id}",
-    "/functionalities",
-    "/functionalities/{functionality_id}",
-    # Incident types
-    "/incident_types",
-    "/incident_types/{incident_type_id}",
-    # Action items (all, by id, by incident)
-    "/action_items",
-    "/action_items/{id}",
-    "/incidents/{incident_id}/action_items",
-    # Incident form field selections (used for incident custom field values)
-    "/incidents/{incident_id}/form_field_selections",
-    "/incident_form_field_selections/{id}",
-    # Workflows
-    "/workflows",
-    "/workflows/{workflow_id}",
-    "/workflows/{workflow_id}/workflow_tasks",
-    "/workflow_tasks/{id}",
-    # Workflow reads
-    "/workflows/{workflow_id}/workflow_runs",
-    "/workflow_groups",
-    "/workflow_groups/{id}",
-    "/workflows/{workflow_id}/form_field_conditions",
-    "/workflow_form_field_conditions/{id}",
-    # Environments
-    "/environments",
-    "/environments/{environment_id}",
-    # Users
-    "/users",
-    "/users/{user_id}",
-    "/users/me",
-    # Status pages
-    "/status-pages",
-    "/status-pages/{id}",
-    "/status-pages/{status_page_id}/templates",
-    "/templates/{id}",
-    # Incident and uptime charts
-    "/teams/{id}/incidents_chart",
-    "/services/{id}/incidents_chart",
-    "/services/{id}/uptime_chart",
-    "/functionalities/{id}/incidents_chart",
-    "/functionalities/{id}/uptime_chart",
-    # Alert configuration visibility (read-only by default)
-    "/alert_groups",
-    "/alert_groups/{id}",
-    # Advanced alert routing replaces `/alert_routing_rules`. Organizations using
-    # it reject the legacy endpoints, so the default surface exposes routes.
-    "/alert_routes",
-    "/alert_routes/{id}",
-    "/alert_sources",
-    "/alert_sources/{id}",
-    "/alert_urgencies",
-    "/alert_urgencies/{id}",
-    # Form metadata
-    "/custom_forms",
-    "/custom_forms/{id}",
-    "/form_fields",
-    "/form_fields/{id}",
-    "/form_fields/{form_field_id}/options",
-    "/form_field_options/{id}",
-    # Catalog and cause metadata
-    "/catalogs",
-    "/catalogs/{id}",
-    "/catalogs/{catalog_id}/entities",
-    "/catalog_entities/{id}",
-    "/catalogs/{catalog_id}/properties",
-    "/catalog_properties/{id}",
-    "/causes",
-    "/causes/{id}",
-    # Alert events
-    "/alerts/{alert_id}/events",
-    "/alert_events/{id}",
-    # Observability logs, log counts and patterns (read-only)
-    "/observability/logs",
-    "/observability/logs/counts",
-    "/observability/patterns",
-    # On-call schedules and shifts
-    "/schedules",
-    "/schedules/{schedule_id}",
-    "/schedules/{schedule_id}/shifts",
-    "/schedules/{schedule_id}/schedule_rotations",
-    "/schedules/{schedule_id}/shift_coverage_requests",
-    "/shift_coverage_requests/{id}",
-    "/shifts",
-    "/schedule_rotations/{schedule_rotation_id}",
-    "/schedule_rotations/{schedule_rotation_id}/schedule_rotation_users",
-    "/schedule_rotations/{schedule_rotation_id}/schedule_rotation_active_days",
-    # Escalation policies and paths
-    "/escalation_policies",
-    "/escalation_policies/{escalation_policy_id}",
-    "/escalation_policies/{escalation_policy_id}/escalation_paths",
-    "/escalation_policies/{escalation_policy_id}/escalation_levels",
-    "/escalation_paths/{escalation_policy_path_id}",
-    "/escalation_paths/{escalation_policy_path_id}/escalation_levels",
-    "/escalation_levels/{escalation_level_id}",
-    # On-call overrides
-    "/schedules/{schedule_id}/override_shifts",
-    "/override_shifts/{override_shift_id}",
-    # On-call shadows and roles
-    "/schedules/{schedule_id}/on_call_shadows",
-    "/on_call_shadows/{on_call_shadow_id}",
-    "/on_call_roles",
-    "/on_call_roles/{on_call_role_id}",
-    # Communications management
-    "/communications_groups",
-    "/communications_groups/{id}",
-    "/communications_stages",
-    "/communications_stages/{id}",
-    "/communications_templates",
-    "/communications_templates/{id}",
-    "/communications_types",
-    "/communications_types/{id}",
-    # Dashboards and analytics
-    "/dashboards",
-    "/dashboards/{id}",
-    "/dashboards/{dashboard_id}/panels",
-    "/dashboard_panels/{id}",
-    # Playbooks and runbooks
-    "/playbooks",
-    "/playbooks/{id}",
-    "/playbook_tasks",
-    "/playbook_tasks/{id}",
-    # Retrospectives. The document lives behind `/post_mortems`; it went
-    # unexposed because the list asked for it as `postmortem_templates` and
-    # `incident_postmortems/{id}`, neither of them API paths.
-    #
-    # Only the collection is exposed. `get_incident_retrospective` calls
-    # `/post_mortems/{id}` directly, so listing it would add a second tool for
-    # the same document under a name that reads as a list.
-    "/post_mortems",
-    "/retrospective_processes",
-    "/retrospective_processes/{id}",
-    "/retrospective_process_groups/{id}",
-    "/retrospective_steps/{id}",
-    # Heartbeat monitoring
-    "/heartbeats",
-    "/heartbeats/{id}",
-    # Live call routing
-    "/live_call_routers",
-    "/live_call_routers/{id}",
-    # Pulse checks and health monitoring
-    "/pulses",
-    "/pulses/{id}",
-    # Safe user operations (notification preferences only)
-    "/users/{user_id}/notification_rules",
-    "/user_notification_rules/{id}",
-    "/users/{user_id}/email_addresses",
-    "/user_email_addresses/{id}",
-    "/users/{user_id}/phone_numbers",
-    "/user_phone_numbers/{id}",
-    # Incident-related expanded endpoints
-    "/incidents/{incident_id}/events",
-    "/incident_events/{id}",
-    # No incident-scoped route exists for a retrospective or its steps; the id
-    # comes from the incident's `incident_post_mortem` relationship.
-    "/incident_retrospective_steps/{id}",
-    "/incidents/{incident_id}/status_pages",
-    "/incident_status_pages/{id}",
-    # Meeting recordings and transcripts (read-only).  The detail lookup
-    # (`/meeting_recordings/{id}`) returns the full transcript when called
-    # with `include=transcript`; the list endpoints return the transcript
-    # summary per recording.
-    "/meeting_recordings",
-    "/meeting_recordings/{id}",
-    "/incidents/{incident_id}/meeting_recordings",
-    # Advanced form management
-    "/form_sets",
-    "/form_sets/{id}",
-    "/form_field_placements",
-    "/form_field_placements/{id}",
-    "/form_field_placement_conditions",
-    "/form_field_placement_conditions/{id}",
-    "/form_set_conditions",
-    "/form_set_conditions/{id}",
-    # Status page templates
-    "/status_page_templates",
-    "/status_page_templates/{id}",
-    # Sub-status management
-    "/sub_statuses",
-    "/sub_statuses/{id}",
-    "/incident_sub_statuses",
-    "/incident_sub_statuses/{id}",
-    # AI automations and skills (``/v1/ai/``). Read tools cover definitions,
-    # runs, skill versions and the Slack/trigger option lookups an automation
-    # needs; the webhook-secret rotation is excluded below.
-    "/ai/automations",
-    "/ai/automations/{id}",
-    "/ai/automations/{ai_automation_id}/runs",
-    "/ai/automation_runs/{id}",
-    "/ai/automations/slack_channels",
-    "/ai/automations/slack_users",
-    "/ai/automations/slack_user_groups",
-    "/ai/automations/trigger_options",
-    "/ai/skills",
-    "/ai/skills/{id}",
-    "/ai/skills/{ai_skill_id}/versions",
-    "/ai/skills/{ai_skill_id}/versions/{version}",
-]
-
-# Paths explicitly excluded for security reasons - these contain sensitive operations
-# that should not be exposed through MCP even if they exist in the OpenAPI spec
-SECURITY_EXCLUDED_PATHS = [
-    # Authentication and API management
+# Tools, but every call (reads too: they return keys, secrets and pay data)
+# asks the user first: credentials, access control, outbound webhooks, network
+# and identity settings, agents that run in customer networks, and pay data.
+# Matched as path prefixes, so a sub-resource the API adds later is covered.
+SENSITIVE_PATHS = [
     "/api_keys",
-    "/api_keys/{id}",
     "/authorizations",
-    "/authorizations/{id}",
     "/secrets",
-    "/secrets/{id}",
-    # User account management (creation/deletion should be done through proper IAM)
-    "/users/create",
-    "/users/{user_id}/delete",
-    # Role and permission management
     "/roles",
-    "/roles/{id}",
-    "/permissions",
-    "/permissions/{id}",
     "/incident_permission_sets",
     "/incident_permission_set_booleans",
     "/incident_permission_set_resources",
-    # Webhook and integration management (potential for data exfiltration)
-    "/webhooks_endpoints",
-    "/webhooks_endpoints/{id}",
-    # Financial and billing operations
+    "/webhooks",
     "/on_call_pay_reports",
-    "/on_call_pay_reports/{id}",
-    # Global configuration that could affect system behavior
     "/retrospective_configurations",
-    # Returns a freshly minted webhook signing secret
+    "/ip_allowlist",
+    "/verified_domains",
+    "/status-page-saml-configurations",
+    "/private_agents",
+    "/edge_connectors",
     "/ai/automations/{id}/triggers/{trigger_id}/webhook_secret",
 ]
 
-# Non-destructive write operations are only exposed for these path families when
-# write tools are explicitly enabled. This keeps the default surface focused on
-# read-only workflows and avoids exposing broader admin/config writes.
-DEFAULT_WRITE_ALLOWED_PATHS = [
-    # Core incident and infrastructure - create + update
-    "/alerts",
-    "/alerts/{id}",
-    "/incidents/{incident_id}/alerts",
-    "/environments",
-    "/environments/{environment_id}",
-    "/functionalities",
-    "/functionalities/{functionality_id}",
-    "/incident_types",
-    "/incident_types/{incident_type_id}",
-    "/services",
-    "/services/{service_id}",
-    "/severities",
-    "/severities/{severity_id}",
-    "/teams",
-    "/teams/{team_id}",
-    # Alert management - create + update
-    "/alerts/{alert_id}/events",
-    "/alerts/{id}/acknowledge",
-    "/alerts/{id}/resolve",
-    "/alerts/{id}/escalate",
-    "/alert_groups",
-    "/alert_groups/{id}",
-    "/alert_routes",
-    "/alert_routes/{id}",
-    "/alert_urgencies",
-    "/alert_urgencies/{id}",
-    "/alert_sources",
-    "/alert_sources/{id}",
-    # Incident mutations
-    "/alert_events/{id}",
-    "/action_items/{id}",
-    "/incidents/{incident_id}/action_items",
-    "/incidents/{incident_id}/events",
-    "/incidents/{incident_id}/form_field_selections",
-    "/incident_form_field_selections/{id}",
-    # On-call schedules - create + update
-    "/schedules",
-    "/schedules/{schedule_id}",
-    "/schedules/{schedule_id}/schedule_rotations",
-    "/schedule_rotations/{schedule_rotation_id}",
-    "/schedule_rotations/{schedule_rotation_id}/schedule_rotation_users",
-    "/schedule_rotations/{schedule_rotation_id}/schedule_rotation_active_days",
-    "/schedules/{schedule_id}/override_shifts",
-    "/override_shifts/{override_shift_id}",
-    "/schedules/{schedule_id}/on_call_shadows",
-    "/on_call_shadows/{on_call_shadow_id}",
-    "/on_call_roles",
-    "/on_call_roles/{on_call_role_id}",
-    # Escalation policies - create + update
-    "/escalation_policies",
-    "/escalation_policies/{escalation_policy_id}",
-    "/escalation_policies/{escalation_policy_id}/escalation_paths",
-    "/escalation_policies/{escalation_policy_id}/escalation_levels",
-    "/escalation_paths/{escalation_policy_path_id}",
-    "/escalation_paths/{escalation_policy_path_id}/escalation_levels",
-    "/escalation_levels/{escalation_level_id}",
-    # Workflows - create + update
-    "/workflows",
-    "/workflows/{workflow_id}",
-    "/workflows/{workflow_id}/workflow_runs",
-    "/workflow_groups",
-    "/workflow_groups/{id}",
-    "/workflows/{workflow_id}/workflow_tasks",
-    "/workflow_tasks/{id}",
-    "/workflows/{workflow_id}/form_field_conditions",
-    "/workflow_form_field_conditions/{id}",
-    # Dashboards - create + update
-    "/dashboards",
-    "/dashboards/{id}",
-    "/dashboards/{dashboard_id}/panels",
-    "/dashboard_panels/{id}",
-    # Forms - create + update
-    "/custom_forms",
-    "/custom_forms/{id}",
-    "/form_fields",
-    "/form_fields/{id}",
-    "/form_fields/{form_field_id}/options",
-    "/form_field_options/{id}",
-    # Playbooks - create + update
-    "/playbooks",
-    "/playbooks/{id}",
-    "/playbooks/{playbook_id}/playbook_tasks",
-    "/playbook_tasks/{id}",
-    # Monitoring - create + update
-    "/heartbeats",
-    "/heartbeats/{id}",
-    "/pulses",
-    "/pulses/{id}",
-    "/live_call_routers",
-    "/live_call_routers/{id}",
-    # Retrospectives - create + update. A write entry only takes effect once the
-    # path is readable, so nothing newly readable is listed here: doing so would
-    # turn this change into four new write tools.
-    "/retrospective_processes",
-    "/retrospective_processes/{id}",
-    "/retrospective_process_groups/{id}",
-    "/retrospective_steps/{id}",
-    # Status page templates
-    "/status-pages/{status_page_id}/templates",
-    "/templates/{id}",
-    # Communications - create + update
-    "/communications_groups",
-    "/communications_groups/{id}",
-    "/communications_stages",
-    "/communications_stages/{id}",
-    "/communications_templates",
-    "/communications_templates/{id}",
-    "/communications_types",
-    "/communications_types/{id}",
-    # Causes and catalog - create + update
-    "/causes",
-    "/causes/{id}",
-    "/catalogs",
-    "/catalogs/{id}",
-    "/catalogs/{catalog_id}/entities",
-    "/catalog_entities/{id}",
-    "/catalogs/{catalog_id}/properties",
-    "/catalog_properties/{id}",
-    # Sub-statuses - create + update
-    "/sub_statuses",
-    "/sub_statuses/{id}",
-    "/incident_sub_statuses",
-    "/incident_sub_statuses/{id}",
-    # User notification preferences - create + update
-    "/users/{user_id}/notification_rules",
-    "/user_notification_rules/{id}",
-    "/users/{user_id}/email_addresses",
-    "/user_email_addresses/{id}",
-    "/users/{user_id}/phone_numbers",
-    "/user_phone_numbers/{id}",
-    # Extended incident management
-    "/incident_events/{id}",
-    # `/post_mortems/{id}` is absent deliberately: the read is exposed, the
-    # write is not.
-    "/incident_retrospective_steps/{id}",
-    "/incident_status_pages/{id}",
-    # Form and field management - create + update
-    "/form_sets",
-    "/form_sets/{id}",
-    "/form_field_placements/{id}",
-    "/form_field_placement_conditions/{id}",
-    "/form_set_conditions/{id}",
-    # Status pages - create + update
-    "/status-pages",
-    "/status-pages/{id}",
-    # Status page templates
-    "/status_page_templates",
-    "/status_page_templates/{id}",
-    # AI automations and skills - create, update, run now
-    "/ai/automations",
-    "/ai/automations/{id}",
-    "/ai/automations/{ai_automation_id}/runs",
-    "/ai/skills",
-    "/ai/skills/{id}",
+# Single sensitive operations on paths that are otherwise ordinary.
+SENSITIVE_OPERATIONS = [
+    ("put", "/users/{id}"),
+    ("delete", "/users/{id}"),
 ]
 
-# DELETE operations are only exposed for these high-priority screenshot families.
-# All other DELETE operations remain disabled in MCP by default.
-DEFAULT_DELETE_ALLOWED_PATHS = [
-    "/schedules/{schedule_id}",
-    "/schedule_rotations/{schedule_rotation_id}",
-    "/escalation_policies/{escalation_policy_id}",
-    "/escalation_paths/{escalation_policy_path_id}",
-    "/escalation_levels/{escalation_level_id}",
+# Public, but replaced: organizations on advanced alert routing reject the
+# legacy rules endpoints, so only /alert_routes is offered.
+SUPERSEDED_PATHS = [
+    "/alert_routing_rules",
 ]
+
+# Covered by a curated tool: get_incident_retrospective reads this document,
+# and the generated name (list_incident_postmortem) reads as a list.
+SUPERSEDED_OPERATIONS = [
+    ("get", "/post_mortems/{id}"),
+]
+
+# Response types a tool cannot return: a tool call answers once, so a stream
+# would be cut off or held open until it times out.
+STREAMING_CONTENT_TYPES = frozenset({"text/event-stream"})
+
+
+def _bare(path: str) -> str:
+    return _normalize_path_template(path[3:] if path.startswith("/v1/") else path)
+
+
+def _prefixes(paths: list[str]) -> tuple[str, ...]:
+    return tuple(_bare(path) for path in paths)
+
+
+def _operations(operations: list[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+    return frozenset((method, _bare(path)) for method, path in operations)
+
+
+_SENSITIVE_PREFIXES = _prefixes(SENSITIVE_PATHS)
+_SENSITIVE_OPERATIONS = _operations(SENSITIVE_OPERATIONS)
+_EXCLUDED_PREFIXES = _prefixes(SUPERSEDED_PATHS)
+_EXCLUDED_OPERATIONS = _operations(SUPERSEDED_OPERATIONS)
+
+
+def _matches(path: str, method: str | None, prefixes, operations) -> bool:
+    bare = _bare(path)
+    if any(bare == prefix or bare.startswith(prefix + "/") for prefix in prefixes):
+        return True
+    return method is not None and (method.lower(), bare) in operations
+
+
+def is_excluded(path: str, method: str | None = None) -> bool:
+    """Whether a spec path (or one operation on it) is never a tool."""
+    return _matches(path, method, _EXCLUDED_PREFIXES, _EXCLUDED_OPERATIONS)
+
+
+def is_sensitive(path: str, method: str | None = None) -> bool:
+    """Whether every call to this path (or operation) needs the user's confirmation."""
+    return _matches(path, method, _SENSITIVE_PREFIXES, _SENSITIVE_OPERATIONS)
+
+
+def streams(operation: dict) -> bool:
+    """Whether an OpenAPI operation answers with a stream a tool cannot return."""
+    return any(
+        content_type in STREAMING_CONTENT_TYPES
+        for response in (operation.get("responses") or {}).values()
+        if isinstance(response, dict)
+        for content_type in (response.get("content") or {})
+    )
+
+
+def public_paths(paths: dict) -> list[str]:
+    """Every path of an OpenAPI ``paths`` object that may be a tool, without ``/v1``."""
+    return [
+        path[3:] if path.startswith("/v1/") else path for path in paths if not is_excluded(path)
+    ]
+
+
+def _bundled_public_paths() -> list[str]:
+    with (Path(__file__).parent / "data" / "swagger.json").open() as spec:
+        return public_paths(json.load(spec).get("paths", {}))
+
+
+# Every public API path is a tool: reads always, writes and deletes when write
+# tools are enabled. The bundled spec is the source; never hand-edit it.
+DEFAULT_ALLOWED_PATHS = _bundled_public_paths()
+DEFAULT_WRITE_ALLOWED_PATHS = DEFAULT_ALLOWED_PATHS
+DEFAULT_DELETE_ALLOWED_PATHS = DEFAULT_ALLOWED_PATHS
