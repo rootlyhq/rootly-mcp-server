@@ -121,6 +121,7 @@ def test_create_rootly_codemode_server_adds_code_mode_transform():
         enable_write_tools=True,
         enabled_tools={"list_incidents", "getIncident"},
         tool_selection=False,
+        confirmation_prompts=False,
     )
 
 

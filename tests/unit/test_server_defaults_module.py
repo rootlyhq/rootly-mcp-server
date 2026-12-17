@@ -210,28 +210,45 @@ class TestAllowlistComesFromTheSpec:
             "/v1/private_agents/enrollment_tokens",
             "/v1/edge_connectors/{edge_connector_id}/actions/{action_id}/runs",
             "/v1/ai/automations/{id}/triggers/{trigger_id}/webhook_secret",
-            "/v1/alert_routing_rules/{id}",
         ],
     )
-    def test_sensitive_and_superseded_paths_are_never_tools(self, path):
+    def test_sensitive_paths_are_tools_that_always_confirm(self, path):
+        from rootly_mcp_server.server_defaults import is_excluded, is_sensitive
+
+        assert is_sensitive(path)
+        assert not is_excluded(path)
+
+    def test_superseded_routing_rules_are_never_tools(self):
         from rootly_mcp_server.server_defaults import is_excluded
 
-        assert is_excluded(path)
-        assert path.removeprefix("/v1") not in DEFAULT_ALLOWED_PATHS
+        assert is_excluded("/v1/alert_routing_rules/{id}")
+        assert "/alert_routing_rules" not in DEFAULT_ALLOWED_PATHS
 
-    def test_exclusion_is_by_prefix_so_new_sub_resources_stay_out(self):
-        from rootly_mcp_server.server_defaults import is_excluded
+    def test_sensitivity_is_by_prefix_so_new_sub_resources_confirm_too(self):
+        from rootly_mcp_server.server_defaults import is_sensitive
 
-        assert is_excluded("/v1/secrets/{id}/versions")
-        assert not is_excluded("/v1/secrets_report")
+        assert is_sensitive("/v1/secrets/{id}/versions")
+        assert not is_sensitive("/v1/secrets_report")
 
-    def test_editing_or_removing_a_user_is_excluded_but_reading_is_not(self):
-        from rootly_mcp_server.server_defaults import is_excluded
+    def test_editing_or_removing_a_user_is_sensitive_but_reading_is_not(self):
+        from rootly_mcp_server.server_defaults import is_sensitive
 
-        assert is_excluded("/v1/users/{id}", "put")
-        assert is_excluded("/v1/users/{id}", "delete")
-        assert not is_excluded("/v1/users/{id}", "get")
-        assert not is_excluded("/v1/users/{user_id}/phone_numbers", "post")
+        assert is_sensitive("/v1/users/{id}", "put")
+        assert is_sensitive("/v1/users/{id}", "delete")
+        assert not is_sensitive("/v1/users/{id}", "get")
+        assert not is_sensitive("/v1/users/{user_id}/phone_numbers", "post")
+
+    def test_a_streaming_operation_is_never_a_tool(self):
+        from rootly_mcp_server.server_defaults import streams
+        from rootly_mcp_server.spec_transform import _filter_openapi_spec
+
+        stream = {"responses": {"200": {"content": {"text/event-stream": {}}}}}
+        plain = {"responses": {"200": {"content": {"application/vnd.api+json": {}}}}}
+        assert streams(stream) and not streams(plain)
+        spec = {"paths": {"/v1/chat": {"post": stream}, "/v1/items": {"get": plain}}}
+        filtered = _filter_openapi_spec(spec, ["/v1/chat", "/v1/items"])
+        assert filtered["paths"].get("/v1/chat", {}) == {}
+        assert "get" in filtered["paths"]["/v1/items"]
 
     def test_the_retrospective_document_is_reachable_and_editable(self):
         from rootly_mcp_server.server_defaults import is_excluded
@@ -243,26 +260,26 @@ class TestAllowlistComesFromTheSpec:
         assert is_excluded("/v1/post_mortems/{id}", "get")
         assert not is_excluded("/v1/post_mortems/{id}", "put")
 
-    def test_excluded_paths_are_dropped_even_when_allowlisted(self):
+    def test_superseded_paths_are_dropped_even_when_allowlisted(self):
         from rootly_mcp_server.spec_transform import _filter_openapi_spec
 
         spec = {
             "paths": {
-                "/v1/secrets": {"get": {"operationId": "listSecrets"}},
-                "/v1/users/{id}": {
-                    "get": {"operationId": "getUser"},
-                    "delete": {"operationId": "deleteUser"},
+                "/v1/alert_routing_rules": {"get": {"operationId": "listAlertRoutingRules"}},
+                "/v1/post_mortems/{id}": {
+                    "get": {"operationId": "getPostMortem"},
+                    "put": {"operationId": "updatePostMortem"},
                 },
             },
             "components": {"schemas": {}},
         }
         filtered = _filter_openapi_spec(
             spec,
-            ["/v1/secrets", "/v1/users/{id}"],
-            delete_allowed_paths=["/v1/users/{id}"],
+            ["/v1/alert_routing_rules", "/v1/post_mortems/{id}"],
+            write_allowed_paths=["/v1/post_mortems/{id}"],
         )
-        assert set(filtered["paths"]) == {"/v1/users/{id}"}
-        assert set(filtered["paths"]["/v1/users/{id}"]) == {"get"}
+        assert set(filtered["paths"]) == {"/v1/post_mortems/{id}"}
+        assert set(filtered["paths"]["/v1/post_mortems/{id}"]) == {"put"}
 
 
 def test_deprecated_operations_are_never_tools():

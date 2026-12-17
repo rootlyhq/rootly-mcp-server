@@ -114,7 +114,7 @@ async def test_call_tool_does_not_call_itself(server):
             await client.call_tool("call_tool", {"name": "call_tool"})
 
 
-async def test_excluded_endpoints_cannot_be_reached(server):
+async def test_superseded_endpoints_cannot_be_reached(server):
     async with Client(server) as client:
         with pytest.raises(ToolError, match="No tool named"):
-            await client.call_tool("call_tool", {"name": "list_secrets"})
+            await client.call_tool("call_tool", {"name": "list_alert_routing_rules"})

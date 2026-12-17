@@ -24,6 +24,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from . import toolsets
+from .confirmation import TOKEN_ARG
 from .exceptions import GuidedToolError
 
 if TYPE_CHECKING:
@@ -139,6 +140,15 @@ def register_tool_search(mcp: FastMCP) -> None:
             dict[str, Any] | None,
             Field(description="The tool's parameters, as search_tools listed them."),
         ] = None,
+        confirmation_token: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Only when a write asked for confirmation: the token it returned, "
+                    "after the user agreed."
+                )
+            ),
+        ] = None,
         ctx: Context = None,  # type: ignore[assignment]
     ) -> ToolResult:
         """Run a Rootly tool found with search_tools, by its exact name."""
@@ -159,4 +169,7 @@ def register_tool_search(mcp: FastMCP) -> None:
                 f"No tool named {name!r} on this connection.{hint} Use {SEARCH_TOOL} "
                 "to find the right one."
             )
-        return await ctx.fastmcp.call_tool(name, arguments or {})
+        arguments = dict(arguments or {})
+        if confirmation_token:
+            arguments[TOKEN_ARG] = confirmation_token
+        return await ctx.fastmcp.call_tool(name, arguments)

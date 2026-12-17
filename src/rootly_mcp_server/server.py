@@ -21,6 +21,7 @@ from fastmcp import FastMCP
 
 from . import (
     audit,
+    confirmation,
     legacy_server,
     payload_stripping,
     server_defaults,
@@ -903,6 +904,17 @@ class IncidentReferenceMiddleware(fastmcp_middleware.Middleware):
         return await call_next(context)
 
 
+def _sensitive_tool_names(spec: dict[str, Any]) -> set[str]:
+    return {
+        spec_transform.to_snake_case(operation["operationId"])
+        for path, path_item in spec.get("paths", {}).items()
+        for method, operation in path_item.items()
+        if isinstance(operation, dict)
+        and operation.get("operationId")
+        and server_defaults.is_sensitive(path, method)
+    }
+
+
 def _read_only_hint(tool: Any) -> bool | None:
     annotations = getattr(tool, "annotations", None)
     if annotations is None:
@@ -1270,6 +1282,7 @@ def create_rootly_mcp_server(
     write_allowed_paths: list[str] | None = None,
     enabled_tools: set[str] | None = None,
     tool_selection: bool = True,
+    confirmation_prompts: bool = True,
 ) -> FastMCP:
     """
     Create a Rootly MCP Server using FastMCP's OpenAPI integration.
@@ -1441,6 +1454,7 @@ def create_rootly_mcp_server(
     )
     # Alias middleware runs first so the historical camelCase names are rewritten
     # to snake_case before usage logging records the (canonical) tool name.
+    mcp.add_middleware(confirmation.ConfirmationTokenMiddleware())
     mcp.add_middleware(CamelCaseAliasMiddleware(camel_to_snake_aliases))
     # Inside the alias rewrite, so a camelCase name of a removed tool is
     # recognised too; ahead of tool selection, so read-only connections get
@@ -1470,6 +1484,14 @@ def create_rootly_mcp_server(
     )
     # Innermost, so usage logging still records the rejected call and its arg keys.
     mcp.add_middleware(PathArgumentValidationMiddleware())
+    # After validation, so a call that would be rejected anyway asks no one.
+    mcp.add_middleware(
+        confirmation.ConfirmationMiddleware(
+            _sensitive_tool_names(filtered_spec),
+            exempt=tool_search.DISCOVERY_TOOLS,
+            prompts=confirmation_prompts,
+        )
+    )
 
     @mcp.custom_route("/healthz", methods=["GET"])
     @mcp.custom_route("/health", methods=["GET"])

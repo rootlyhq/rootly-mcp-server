@@ -47,11 +47,12 @@ Tools are grouped into **toolsets**. Add `?toolsets=` to list a toolset's tools 
 | `investigations` | AI SRE investigations without AI skills |
 | `automations` | AI automations: prompts Rootly AI runs on its own, on a schedule or trigger |
 | `observability` | Rootly Observability logs and patterns |
+| `admin` | API keys, secrets, roles and permission sets, webhooks, IP allowlist, domains, SAML, agents, pay reports; every call asks first |
 | `audit` | Audit log |
 
 - **Pick toolsets:** `https://mcp.rootly.com/mcp?toolsets=core,workflows`, or send `X-MCP-Toolsets: core,workflows`
 - **Actions that run later are separate:** `workflow_tasks` and `automations` set up things Rootly does on its own afterwards (workflow steps, AI automations). Leave them out to let an assistant read and use workflows and AI investigations without being able to set those up
-- **Everything listed:** `?toolsets=all` (about 560 tools)
+- **Everything listed:** `?toolsets=all` (about 650 tools)
 - **Read-only:** add `readonly=true` (or `X-MCP-Readonly: true`), e.g. `?toolsets=all&readonly=true`. Any value other than `false`/`0`/`no`/`off` turns it on. Write tools are hidden and refused, and the server also refuses any non-GET request to the Rootly API on that connection. It is a per-connection guard; for a hard guarantee, connect with a Rootly API key whose role cannot write
 - **Deprecated: `?tool_profile=` and `X-Rootly-Tool-Profile`.** They still work (`full`/`all` mean `?toolsets=all`; `slim` keeps its fixed ~85-tool list) and will be removed; switch to `?toolsets=`. Each use is logged so remaining clients can be found
 - **Server-wide default:** `ROOTLY_MCP_TOOLSETS=core,alerts` sets what a client gets with no selection (default `core`); `ROOTLY_MCP_HOSTED_TOOL_PROFILE=slim` makes slim the default instead
@@ -572,7 +573,7 @@ docker run -p 8000:8000 \
 
 ## Workflow-Focused Tool Subsets
 
-The full surface exposes about 560 tools. [Toolsets](#toolsets) cover most needs; for an exact list, use `ROOTLY_MCP_ENABLED_TOOLS`:
+The full surface exposes about 650 tools. [Toolsets](#toolsets) cover most needs; for an exact list, use `ROOTLY_MCP_ENABLED_TOOLS`:
 
 ### 🚨 Incident Response (25 tools)
 *Essential tools for emergency responders and incident commanders*
@@ -671,7 +672,7 @@ You can run multiple MCP instances with different tool subsets:
 The default tool surface depends on deployment profile:
 
 - Hosted and self-hosted default: about **30 tools** listed (`core`, with `search_tools` and `call_tool` reaching the rest)
-- `?toolsets=all`: about **560 tools** listed
+- `?toolsets=all`: about **650 tools** listed
 - Hosted slim profile (deprecated): about **85 tools**
 
 ### Custom Agentic Tools
@@ -824,7 +825,15 @@ update_incident_form_field_selection
 update_workflow_task
 ```
 
-Every public Rootly API operation is a tool, deletes included when write tools are enabled; deletes carry `destructiveHint`, so clients ask before running them. A few are never tools: API keys, authorizations, secrets, roles and permission sets, webhooks, on-call pay reports, IP allowlist, verified domains, status page SAML, private agents and edge connectors, editing or removing another user's account, and the legacy alert routing rules (replaced by alert routes).
+Every public Rootly API operation is a tool, deletes included when write tools are enabled, so the MCP can do whatever your API key can. The only operations left out are the legacy alert routing rules (replaced by alert routes) and ones that answer with a stream, which a tool call cannot return.
+
+**Confirmation.** Every write and delete asks before it runs, and so does every call in the `admin` toolset (API keys, authorizations, secrets, roles and permission sets, webhooks, on-call pay reports, IP allowlist, verified domains, status page SAML, private agents, edge connectors), reads included, because they return keys and secrets. Reads elsewhere run without asking. How the server asks depends on the client:
+
+- A client that answers MCP input requests shows the preview and runs the call only if the user accepts.
+- On stdio, a client that supports elicitation is asked the same way.
+- Any other client gets the preview and a `confirmation_token` instead. Sending the same call again with that token runs it (through `call_tool`, pass it as `call_tool`'s `confirmation_token`). The token is valid for 5 minutes, only for the same tool and arguments, and only for the API key that asked. The agent should show the preview to the user and send the token only once they agree.
+
+Code Mode always uses the token. `ROOTLY_MCP_CONFIRM_WRITES=false` turns confirmation off for a self-hosted server.
 
 ## On-Call Health Integration (Self-Hosted Only)
 

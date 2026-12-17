@@ -117,6 +117,22 @@ def to_snake_case(name: str) -> str:
     return s.lower()
 
 
+_SUMMARY_FILLER = frozenset({"a", "an", "the"})
+_SUMMARY_VERBS = {"show": "get", "retrieves": "get", "lists": "list", "creates": "create"}
+
+
+def _operation_id_from_summary(summary: Any) -> str | None:
+    """Name an operation the spec left without an operationId: "Show a verified
+    domain" -> ``get_verified_domain``. Otherwise FastMCP would name the tool
+    from the summary verbatim (``Show_a_verified_domain``)."""
+    words = re.findall(r"[a-z0-9]+", str(summary or "").lower())
+    words = [w for w in words if w not in _SUMMARY_FILLER]
+    if not words:
+        return None
+    words[0] = _SUMMARY_VERBS.get(words[0], words[0])
+    return "_".join(words)
+
+
 def snakecase_operation_ids(spec: dict[str, Any]) -> dict[str, str]:
     """Rewrite every ``operationId`` in ``spec.paths`` to snake_case in place.
 
@@ -138,6 +154,9 @@ def snakecase_operation_ids(spec: dict[str, Any]) -> dict[str, str]:
                 continue
             op_id = op.get("operationId")
             if not op_id:
+                derived = _operation_id_from_summary(op.get("summary"))
+                if derived:
+                    op["operationId"] = derived
                 continue
             snake = to_snake_case(op_id)
             if snake != op_id:
@@ -532,7 +551,12 @@ def _filter_openapi_spec(
         )
         if not allow_delete:
             path_item.pop("delete", None)
-        for method in [m for m in path_item if server_defaults.is_excluded(path, m)]:
+        for method in [
+            m
+            for m, operation in path_item.items()
+            if server_defaults.is_excluded(path, m)
+            or (isinstance(operation, dict) and server_defaults.streams(operation))
+        ]:
             path_item.pop(method)
         # Operations the API marks deprecated are never tools: they cost every
         # client context for endpoints with a supported replacement, and an

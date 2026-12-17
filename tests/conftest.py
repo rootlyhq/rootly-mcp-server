@@ -169,3 +169,9 @@ def skip_if_no_token():
 def _list_every_toolset(monkeypatch):
     """Most tests inspect the whole tool surface; tests of the default unset this."""
     monkeypatch.setenv("ROOTLY_MCP_TOOLSETS", "all")
+
+
+@pytest.fixture(autouse=True)
+def _calls_run_without_confirmation(monkeypatch):
+    """Tests of a tool's own behaviour skip the confirmation step; test_confirmation covers it."""
+    monkeypatch.setenv("ROOTLY_MCP_CONFIRM_WRITES", "false")

@@ -58,6 +58,10 @@ TOOLSETS: dict[str, str] = {
     "investigations": "AI SRE investigations without AI skills.",
     "automations": "AI automations: prompts Rootly AI runs on its own, on a schedule or trigger.",
     "observability": "Rootly Observability logs and patterns.",
+    "admin": (
+        "Organization admin, each call confirmed first: API keys, secrets, roles and "
+        "permission sets, webhooks, IP allowlist, domains, SAML, agents, pay reports."
+    ),
     "audit": "Audit log.",
 }
 
@@ -207,6 +211,23 @@ TAG_TOOLSETS: dict[str, str] = {
     "IpRanges": "config",
     # users
     "Users": "users",
+    "API Keys": "admin",
+    "Authorizations": "admin",
+    "Edge Connector Actions": "admin",
+    "Edge Connectors": "admin",
+    "IncidentPermissionSetBooleans": "admin",
+    "IncidentPermissionSetResources": "admin",
+    "IncidentPermissionSets": "admin",
+    "IpAllowlist": "admin",
+    "OnCallPayReports": "admin",
+    "Private Agents": "admin",
+    "RetrospectiveConfigurations": "admin",
+    "Roles": "admin",
+    "Secrets": "admin",
+    "StatusPageSamlConfigurations": "admin",
+    "Verified Domains": "admin",
+    "WebhooksDeliveries": "admin",
+    "WebhooksEndpoints": "admin",
     "UserNotificationRules": "users",
     "UserEmailAddresses": "users",
     "UserPhoneNumbers": "users",
@@ -413,7 +434,10 @@ def server_instructions(default: Iterable[str] = (CORE,)) -> str:
         f"{groups}. To list a toolset's tools directly, add ?toolsets=<names> to the "
         "server URL (e.g. https://mcp.rootly.com/mcp?toolsets=core,status_pages, or "
         "?toolsets=all for everything) or send the X-MCP-Toolsets header. "
-        "?readonly=true limits any connection to read-only tools."
+        "?readonly=true limits any connection to read-only tools. Writes, deletes "
+        "and `admin` calls ask the user first; when a call answers with a preview and a "
+        "`confirmation_token`, show the preview to the user and repeat the call with "
+        "the token only after they agree."
     )
 
 

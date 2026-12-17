@@ -478,7 +478,7 @@ class TestBundledIncidentFormFieldSelectionTools:
         assert "update_alert" in tool_names
         assert "update_alert_group" in tool_names
         assert "update_workflow_form_field_condition" in tool_names
-        assert "update_user" not in tool_names
+        assert "update_user" in tool_names  # sensitive: confirmed on every call
         assert "delete_schedule" in tool_names
         assert "delete_schedule_rotation" in tool_names
         assert "delete_escalation_policy" in tool_names

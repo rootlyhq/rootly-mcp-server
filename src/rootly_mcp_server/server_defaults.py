@@ -274,11 +274,11 @@ def enabled_tools_from_env(
     return None
 
 
-# Never tools, whatever the spec adds: credentials, access control, outbound
-# webhooks, network and identity settings, agents that run in customer
-# networks, and pay data. Matched as path prefixes, so a sub-resource the API
-# adds later is excluded with its parent.
-SECURITY_EXCLUDED_PATHS = [
+# Tools, but every call (reads too: they return keys, secrets and pay data)
+# asks the user first: credentials, access control, outbound webhooks, network
+# and identity settings, agents that run in customer networks, and pay data.
+# Matched as path prefixes, so a sub-resource the API adds later is covered.
+SENSITIVE_PATHS = [
     "/api_keys",
     "/authorizations",
     "/secrets",
@@ -294,13 +294,11 @@ SECURITY_EXCLUDED_PATHS = [
     "/status-page-saml-configurations",
     "/private_agents",
     "/edge_connectors",
-    # Returns a freshly minted webhook signing secret
     "/ai/automations/{id}/triggers/{trigger_id}/webhook_secret",
 ]
 
-# Single operations excluded on paths that otherwise stay. Editing or removing
-# another person's account belongs in identity management, not an assistant.
-SECURITY_EXCLUDED_OPERATIONS = [
+# Single sensitive operations on paths that are otherwise ordinary.
+SENSITIVE_OPERATIONS = [
     ("put", "/users/{id}"),
     ("delete", "/users/{id}"),
 ]
@@ -317,24 +315,54 @@ SUPERSEDED_OPERATIONS = [
     ("get", "/post_mortems/{id}"),
 ]
 
+# Response types a tool cannot return: a tool call answers once, so a stream
+# would be cut off or held open until it times out.
+STREAMING_CONTENT_TYPES = frozenset({"text/event-stream"})
+
 
 def _bare(path: str) -> str:
     return _normalize_path_template(path[3:] if path.startswith("/v1/") else path)
 
 
-_EXCLUDED_PREFIXES = tuple(_bare(path) for path in [*SECURITY_EXCLUDED_PATHS, *SUPERSEDED_PATHS])
-_EXCLUDED_OPERATIONS = frozenset(
-    (method, _bare(path))
-    for method, path in [*SECURITY_EXCLUDED_OPERATIONS, *SUPERSEDED_OPERATIONS]
-)
+def _prefixes(paths: list[str]) -> tuple[str, ...]:
+    return tuple(_bare(path) for path in paths)
+
+
+def _operations(operations: list[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+    return frozenset((method, _bare(path)) for method, path in operations)
+
+
+_SENSITIVE_PREFIXES = _prefixes(SENSITIVE_PATHS)
+_SENSITIVE_OPERATIONS = _operations(SENSITIVE_OPERATIONS)
+_EXCLUDED_PREFIXES = _prefixes(SUPERSEDED_PATHS)
+_EXCLUDED_OPERATIONS = _operations(SUPERSEDED_OPERATIONS)
+
+
+def _matches(path: str, method: str | None, prefixes, operations) -> bool:
+    bare = _bare(path)
+    if any(bare == prefix or bare.startswith(prefix + "/") for prefix in prefixes):
+        return True
+    return method is not None and (method.lower(), bare) in operations
 
 
 def is_excluded(path: str, method: str | None = None) -> bool:
-    """Whether a spec path (or one operation on it) must never become a tool."""
-    bare = _bare(path)
-    if any(bare == prefix or bare.startswith(prefix + "/") for prefix in _EXCLUDED_PREFIXES):
-        return True
-    return method is not None and (method.lower(), bare) in _EXCLUDED_OPERATIONS
+    """Whether a spec path (or one operation on it) is never a tool."""
+    return _matches(path, method, _EXCLUDED_PREFIXES, _EXCLUDED_OPERATIONS)
+
+
+def is_sensitive(path: str, method: str | None = None) -> bool:
+    """Whether every call to this path (or operation) needs the user's confirmation."""
+    return _matches(path, method, _SENSITIVE_PREFIXES, _SENSITIVE_OPERATIONS)
+
+
+def streams(operation: dict) -> bool:
+    """Whether an OpenAPI operation answers with a stream a tool cannot return."""
+    return any(
+        content_type in STREAMING_CONTENT_TYPES
+        for response in (operation.get("responses") or {}).values()
+        if isinstance(response, dict)
+        for content_type in (response.get("content") or {})
+    )
 
 
 def public_paths(paths: dict) -> list[str]:
