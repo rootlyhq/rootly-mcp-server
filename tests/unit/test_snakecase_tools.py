@@ -7,7 +7,9 @@ Covers:
   snake_case names without listing the aliases
 """
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -237,3 +239,56 @@ class TestIncidentFilterListsBecomeCsv:
             ArgumentNormalizationMiddleware(), "list_incidents", {"status": "started"}
         )
         assert ctx["args"] == {"status": "started"}
+
+
+@pytest.mark.asyncio
+class TestAlertEventsFeedDefaultWindow:
+    async def _run(self, arguments):
+        _, ctx = await _run_middleware(
+            ArgumentNormalizationMiddleware(), "list_alert_events_feed", arguments
+        )
+        return ctx["args"]
+
+    async def test_unbounded_call_reads_the_last_day_newest_first(self):
+        before = datetime.now(UTC)
+        args = await self._run({"filter_kind": "escalation"})
+        since = datetime.fromisoformat(args["filter_created_at_gte"])
+        assert timedelta(hours=23, minutes=59) <= before - since <= timedelta(hours=24, seconds=5)
+        assert args["sort"] == "-created_at"
+        assert args["filter_kind"] == "escalation"
+
+    async def test_call_without_arguments_gets_the_window(self):
+        captured = {}
+
+        async def call_next(context):
+            captured["args"] = context.message.arguments
+            return "ok"
+
+        context = SimpleNamespace(
+            message=SimpleNamespace(name="list_alert_events_feed", arguments=None)
+        )
+        await ArgumentNormalizationMiddleware().on_call_tool(cast(Any, context), call_next)
+        assert "filter_created_at_gte" in captured["args"]
+
+    async def test_explicit_sort_is_kept(self):
+        args = await self._run({"sort": "created_at"})
+        assert args["sort"] == "created_at"
+        assert "filter_created_at_gte" in args
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"filter_created_at_gte": "2026-01-01T00:00:00Z"},
+            {"filter_created_at_lt": "2026-01-01T00:00:00Z"},
+            {"page_after": "cursor-123"},
+        ],
+    )
+    async def test_caller_window_or_cursor_is_left_alone(self, arguments):
+        args = await self._run(dict(arguments))
+        assert args == arguments
+
+    async def test_other_tools_are_untouched(self):
+        _, ctx = await _run_middleware(
+            ArgumentNormalizationMiddleware(), "list_alert_events", {"alert_id": "a1"}
+        )
+        assert ctx["args"] == {"alert_id": "a1"}

@@ -756,6 +756,7 @@ get_workflow_form_field_condition
 get_workflow_group
 get_workflow_task
 list_alert_events
+list_alert_events_feed
 list_alert_groups
 list_alert_routes
 list_alert_sources

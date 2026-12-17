@@ -589,6 +589,67 @@ class TestBundledIncidentFormFieldSelectionTools:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+class TestAlertEventsFeedTool:
+    """The team-wide alert events feed is cursor-only: it 400s on page[number].
+
+    Its path has no "alerts", so the alert list parameters must not reach it.
+    """
+
+    @staticmethod
+    def _find_openapi_tool(server, name):
+        for provider in server.providers:
+            tools = getattr(provider, "_tools", None)
+            if isinstance(tools, dict) and name in tools:
+                return tools[name]
+        return None
+
+    async def test_feed_tool_is_offered_with_feed_parameters(self, mock_environment_token):
+        server = create_rootly_mcp_server(hosted=False)
+        tool = self._find_openapi_tool(server, "list_alert_events_feed")
+        assert tool is not None
+
+        properties = tool.parameters["properties"]
+        assert "page_after" in properties
+        assert "filter_kind" in properties
+        assert "filter_alert_id" in properties
+        assert "page_number" not in properties
+        assert "fields_alerts" not in properties
+        assert "filter_status" not in properties
+
+    async def test_feed_request_carries_cursor_and_no_page_number(self, mock_environment_token):
+        server = create_rootly_mcp_server(hosted=False)
+        tool = self._find_openapi_tool(server, "list_alert_events_feed")
+        assert tool is not None
+
+        captured: dict[str, Any] = {}
+
+        async def fake_send(request, **kwargs):
+            captured["url"] = str(request.url)
+            captured["params"] = dict(request.url.params)
+            return httpx2.Response(200, request=request, content=b'{"data":[]}')
+
+        tool._client.client.send = fake_send
+
+        await tool.run(
+            {
+                "page_after": "cursor-123",
+                "page_size": 20,
+                "filter_kind": "escalation",
+                "sort": "created_at",
+            }
+        )
+
+        params = captured["params"]
+        assert captured["url"].split("?")[0].endswith("/v1/alert_events")
+        assert params.get("page[after]") == "cursor-123"
+        assert params.get("page[size]") == "20"
+        assert params.get("filter[kind]") == "escalation"
+        assert "page[number]" not in params
+        assert "fields[alerts]" not in params
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 class TestListAlertsParamSerialization:
     """Regression for empty optional params corrupting the upstream request.
 
