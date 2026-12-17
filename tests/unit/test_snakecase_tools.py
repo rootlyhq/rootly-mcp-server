@@ -9,6 +9,7 @@ Covers:
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -266,7 +267,7 @@ class TestAlertEventsFeedDefaultWindow:
         context = SimpleNamespace(
             message=SimpleNamespace(name="list_alert_events_feed", arguments=None)
         )
-        await ArgumentNormalizationMiddleware().on_call_tool(context, call_next)
+        await ArgumentNormalizationMiddleware().on_call_tool(cast(Any, context), call_next)
         assert "filter_created_at_gte" in captured["args"]
 
     async def test_explicit_sort_is_kept(self):
