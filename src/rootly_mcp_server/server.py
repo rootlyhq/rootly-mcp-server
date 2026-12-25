@@ -12,6 +12,7 @@ import time
 import traceback
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import fastmcp
@@ -588,6 +589,22 @@ _LIST_TO_CSV_ARGS: dict[str, set[str]] = {
 }
 
 
+ALERT_EVENTS_FEED_DEFAULT_WINDOW = timedelta(hours=24)
+
+
+def _default_alert_events_feed_window(args: dict[str, Any]) -> None:
+    """Read the feed newest first over the last day unless the caller set a window.
+
+    Unbounded, the feed starts at the team's oldest event, which is slow to scan
+    and never what an agent asking about recent alert activity wants.
+    """
+    if args.get("page_after") or any(key.startswith("filter_created_at") for key in args):
+        return
+    since = datetime.now(UTC) - ALERT_EVENTS_FEED_DEFAULT_WINDOW
+    args["filter_created_at_gte"] = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+    args.setdefault("sort", "-created_at")
+
+
 class ArgumentNormalizationMiddleware(fastmcp_middleware.Middleware):
     """Rewrites common mis-named or mis-typed arguments before pydantic validation.
 
@@ -603,6 +620,10 @@ class ArgumentNormalizationMiddleware(fastmcp_middleware.Middleware):
     ) -> Any:
         args = context.message.arguments
         tool = context.message.name
+        if tool == "list_alert_events_feed":
+            if args is None:
+                args = context.message.arguments = {}
+            _default_alert_events_feed_window(args)
         if args:
             renames = _ARGUMENT_RENAMES.get(tool)
             if renames:

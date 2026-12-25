@@ -84,6 +84,7 @@ DEFAULT_HOSTED_ENABLED_TOOLS: frozenset[str] = frozenset(
         "get_user",
         "get_workflow_task_params_schema",
         "list_alert_events",
+        "list_alert_events_feed",
         "list_alert_routes",
         "list_alert_urgencies",
         "list_alerts",
@@ -364,6 +365,7 @@ DEFAULT_ALLOWED_PATHS = [
     "/causes/{id}",
     # Alert events
     "/alerts/{alert_id}/events",
+    "/alert_events",
     "/alert_events/{id}",
     # Observability logs, log counts and patterns (read-only)
     "/observability/logs",
