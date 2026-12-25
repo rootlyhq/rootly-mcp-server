@@ -174,11 +174,8 @@ RESPONSE_SPEC_GAPS: dict[ContractKey, SpecGap] = {
     # /v1/post_mortems is Api::V1::IncidentPostMortemController#index
     # (config/routes/api.rb:119), rendering IncidentPostMortemSerializer
     # (app/controllers/api/v1/incident_post_mortem_controller.rb:4-6), whose
-    # attributes include :incident_id and :published_at
+    # attributes include :published_at
     # (app/serializers/api/v1/incident_post_mortem_serializer.rb:4-11).
-    ("GET", "/v1/post_mortems", "data[].attributes.incident_id"): SpecGap(
-        "IncidentPostMortemSerializer renders :incident_id; undeclared in swagger"
-    ),
     ("GET", "/v1/post_mortems", "data[].attributes.published_at"): SpecGap(
         "IncidentPostMortemSerializer renders :published_at; undeclared in swagger"
     ),

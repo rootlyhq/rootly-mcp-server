@@ -23,35 +23,45 @@ Use the hosted MCP server. No local installation required.
 
 ### Toolsets
 
-Every client loads the whole tool list into the model's context: the full surface is about 125k tokens. Tools are grouped into **toolsets** (the same model as GitHub's and Datadog's MCP servers) so a client can load only what it needs. **Recommended: `?toolsets=core`**, about 29 tools and 10k tokens. Without a selection you still get every tool, so existing configurations keep working.
+Every client loads the whole tool list into the model's context, and every public Rootly API operation is a tool: listing them all costs about 190k tokens. So there are three ways in, and none of them lists the whole catalog:
+
+- **`search_tools`**: describe the task ("post an update to a status page"); returns matching tools with their parameters
+- **`call_tool`**: runs a tool found that way, by its exact name
+- **Code Mode** (`/mcp-codemode`): the model writes a short script that finds and chains tools in one step; best for multi-step work
+
+A connection to `/mcp` lists only `search_tools` and `call_tool` (2 tools, under 1k tokens) and reaches every tool through them.
+
+Tools are grouped into **toolsets**. Add `?toolsets=` to list a toolset's tools directly, or `?toolsets=all` for the previous behaviour (every tool listed).
 
 | Toolset | What it covers |
 |---|---|
-| `core` (recommended) | Everyday incident response: find and update incidents, alerts, who is on call (~29 tools) |
+| `core` | Everyday incident response: find and update incidents, alerts, who is on call (~30 tools) |
 | `incidents` | Action items, events, roles, retrospectives, form field selections, meeting recordings |
 | `alerts` | Alerts, alert sources, routes and routing rules, urgencies, heartbeats, live call routers |
 | `oncall` | Schedules, rotations, shifts, overrides, escalation policies and paths |
 | `workflows` | Workflows, workflow runs and playbooks; view a workflow's steps |
 | `workflow_tasks` | Add or edit the steps a workflow runs: post to Slack, page on-call, open a ticket, call a URL |
 | `catalog` | Services, functionalities, teams, environments, catalogs |
-| `status_pages` | Status pages, templates, pulses |
+| `status_pages` | Status pages, components, announcements, subscribers, templates, pulses, and incident updates posted to them |
+| `communications` | Stakeholder communications: groups, stages, templates and types |
 | `config` | Severities, causes, incident types, forms, retrospective processes, dashboards |
 | `users` | Users, notification rules, contact methods |
 | `ai` | AI SRE investigations and AI skills |
 | `investigations` | AI SRE investigations without AI skills |
 | `automations` | AI automations: prompts Rootly AI runs on its own, on a schedule or trigger |
 | `observability` | Rootly Observability logs and patterns |
+| `admin` | API keys, secrets, roles and permission sets, webhooks, IP allowlist, domains, SAML, agents, pay reports; every call asks first |
 | `audit` | Audit log |
 
 - **Pick toolsets:** `https://mcp.rootly.com/mcp?toolsets=core,workflows`, or send `X-MCP-Toolsets: core,workflows`
-- **Actions that run later are separate:** `workflow_tasks` and `automations` set up things Rootly does on its own afterwards (workflow steps, AI automations). Leave them out to let an assistant read and use workflows and AI investigations without being able to set those up
-- **Everything:** `?toolsets=all` (about 280 tools)
+- **Actions that run later are separate:** `workflow_tasks` and `automations` set up things Rootly does on its own afterwards (workflow steps, AI automations). Leaving them out keeps those tools off the list, but an assistant can still find and run them with `search_tools` / `call_tool`. To stop an assistant from setting them up, use `ROOTLY_MCP_ENABLED_TOOLS` (only the tools you name exist) or connect with an API key whose role cannot change workflows
+- **Everything listed:** `?toolsets=all` (about 650 tools)
 - **Read-only:** add `readonly=true` (or `X-MCP-Readonly: true`), e.g. `?toolsets=all&readonly=true`. Any value other than `false`/`0`/`no`/`off` turns it on. Write tools are hidden and refused, and the server also refuses any non-GET request to the Rootly API on that connection. It is a per-connection guard; for a hard guarantee, connect with a Rootly API key whose role cannot write
 - **Deprecated: `?tool_profile=` and `X-Rootly-Tool-Profile`.** They still work (`full`/`all` mean `?toolsets=all`; `slim` keeps its fixed ~85-tool list) and will be removed; switch to `?toolsets=`. Each use is logged so remaining clients can be found
-- **Server-wide default:** `ROOTLY_MCP_TOOLSETS=core,alerts` sets what a client gets with no selection (default `all`); `ROOTLY_MCP_HOSTED_TOOL_PROFILE=slim` makes slim the default instead
+- **Server-wide default:** `ROOTLY_MCP_TOOLSETS=core,alerts` sets what a client gets with no selection (default: `search_tools` and `call_tool` only); `ROOTLY_MCP_HOSTED_TOOL_PROFILE=slim` makes slim the default instead
 - **Exact custom override:** `ROOTLY_MCP_ENABLED_TOOLS=...` replaces toolsets entirely
 
-A tool outside the selection is refused with the toolset that holds it (`list_workflows is not available here: it is in the 'workflows' toolset ... Reconnect with ?toolsets=core,workflows`), and the server instructions list every toolset, so an assistant can tell you the exact change. Code Mode (`/mcp-codemode`) always has the full catalog; `readonly=true` applies there too, to every tool a script calls. `readonly` also applies under the slim profile and `ROOTLY_MCP_ENABLED_TOOLS`.
+Toolsets decide what is listed, not what may run: a tool outside the selection is found with `search_tools` and run with `call_tool` (or by its name), and the server instructions say so. `readonly=true` does decide what may run: on a read-only connection `search_tools` returns read-only tools and a write is refused. Code Mode (`/mcp-codemode`) always has the full catalog; `readonly=true` applies there too, to every tool a script calls. `readonly` also applies under the slim profile and `ROOTLY_MCP_ENABLED_TOOLS`.
 
 ### General Remote Setup
 
@@ -456,11 +466,11 @@ A **Global API Key** is recommended for organization-wide queries and for action
 Choose one transport per server process:
 
 - **Streamable HTTP** endpoint path: `/mcp`
-- **Code Mode (experimental)** endpoint path: `/mcp-codemode` with `--transport both` in hosted mode. One `execute` call may make at most 50 tool calls; set `ROOTLY_CODE_MODE_MAX_TOOL_CALLS` to a positive integer to change that.
+- **Code Mode** endpoint path: `/mcp-codemode` with `--transport both` in hosted mode. One `execute` call may make at most 50 tool calls; set `ROOTLY_CODE_MODE_MAX_TOOL_CALLS` to a positive integer to change that.
 
-- Hosted default: full surface; `?toolsets=core` for the recommended small one (see [Toolsets](#toolsets))
+- Hosted default: `search_tools` / `call_tool` only; `?toolsets=core` lists the everyday tools, `?toolsets=all` every tool (see [Toolsets](#toolsets))
 - Hosted slim profile (deprecated): about 85 high-usage tools via `?tool_profile=slim`
-- Self-hosted default: full surface (`ROOTLY_MCP_TOOLSETS` narrows it)
+- Self-hosted default: the same (`ROOTLY_MCP_TOOLSETS=all` lists every tool)
 
 To restrict either deployment to read-only tools, start the server with `--no-enable-write-tools` or set `ROOTLY_MCP_ENABLE_WRITE_TOOLS=false`.
 
@@ -581,13 +591,13 @@ docker run -p 8000:8000 \
 
 ## Workflow-Focused Tool Subsets
 
-The full surface exposes about 280 tools. [Toolsets](#toolsets) cover most needs; for an exact list, use `ROOTLY_MCP_ENABLED_TOOLS`:
+The full surface exposes about 650 tools. [Toolsets](#toolsets) cover most needs; for an exact list, use `ROOTLY_MCP_ENABLED_TOOLS`:
 
 ### 🚨 Incident Response (25 tools)
 *Essential tools for emergency responders and incident commanders*
 
 ```bash
-ROOTLY_MCP_ENABLED_TOOLS="list_incidents,get_incident,create_incident,update_incident,search_incidents,find_related_incidents,suggest_solutions,create_incident_action_item,list_incident_action_items,update_incident_form_field_selection,list_teams,get_current_user,list_services,list_severities,get_alert,list_alerts,get_alert_by_short_id,list_escalation_policies,get_escalation_policy,list_on_call_roles,list_schedules,get_schedule_shifts,get_oncall_handoff_summary,get_shift_incidents,list_endpoints"
+ROOTLY_MCP_ENABLED_TOOLS="list_incidents,get_incident,create_incident,update_incident,search_incidents,find_related_incidents,suggest_solutions,create_incident_action_item,list_incident_action_items,update_incident_form_field_selection,list_teams,get_current_user,list_services,list_severities,get_alert,list_alerts,get_alert_by_short_id,list_escalation_policies,get_escalation_policy,list_on_call_roles,list_schedules,get_schedule_shifts,get_oncall_handoff_summary,get_shift_incidents"
 ```
 
 ### 📅 On-Call Management (33 tools)
@@ -601,7 +611,7 @@ ROOTLY_MCP_ENABLED_TOOLS="list_schedules,get_schedule,update_schedule,get_schedu
 *For platform teams setting up observability*
 
 ```bash
-ROOTLY_MCP_ENABLED_TOOLS="list_alerts,get_alert,get_alert_by_short_id,create_alert_group,update_alert_group,list_alert_groups,create_alert_route,update_alert_route,list_alert_routes,get_alert_route,list_alert_events,get_alert_event,update_alert_event,create_heartbeat,update_heartbeat,list_heartbeats,get_heartbeat,create_pulse,update_pulse,list_pulses,get_pulse,create_dashboard,update_dashboard,list_dashboards,get_dashboard,create_dashboard_panel,update_dashboard_panel,list_status_pages,get_status_page,update_status_page,list_status_page_templates,get_status_page_template,list_communications_templates,update_communications_template,create_live_call_router,update_live_call_router,list_services,list_teams,get_current_user,list_environments,list_severities,list_endpoints"
+ROOTLY_MCP_ENABLED_TOOLS="list_alerts,get_alert,get_alert_by_short_id,create_alert_group,update_alert_group,list_alert_groups,create_alert_route,update_alert_route,list_alert_routes,get_alert_route,list_alert_events,get_alert_event,update_alert_event,create_heartbeat,update_heartbeat,list_heartbeats,get_heartbeat,create_pulse,update_pulse,list_pulses,get_pulse,create_dashboard,update_dashboard,list_dashboards,get_dashboard,create_dashboard_panel,update_dashboard_panel,list_status_pages,get_status_page,update_status_page,list_status_page_templates,get_status_page_template,list_communications_templates,update_communications_template,create_live_call_router,update_live_call_router,list_services,list_teams,get_current_user,list_environments,list_severities"
 ```
 
 ### 📋 Post-Incident Analysis (30 tools)
@@ -615,7 +625,7 @@ ROOTLY_MCP_ENABLED_TOOLS="get_incident,update_incident,find_related_incidents,su
 *For leadership and metrics teams (read-only focus)*
 
 ```bash
-ROOTLY_MCP_ENABLED_TOOLS="list_incidents,search_incidents,collect_incidents,list_teams,list_services,list_schedules,get_oncall_shift_metrics,get_shift_incidents,list_dashboards,get_dashboard,list_alerts,list_heartbeats,list_pulses,get_current_user,list_endpoints"
+ROOTLY_MCP_ENABLED_TOOLS="list_incidents,search_incidents,collect_incidents,list_teams,list_services,list_schedules,get_oncall_shift_metrics,get_shift_incidents,list_dashboards,get_dashboard,list_alerts,list_heartbeats,list_pulses,get_current_user"
 ```
 
 ### Multiple MCP Instances for Different Teams
@@ -679,10 +689,9 @@ You can run multiple MCP instances with different tool subsets:
 
 The default tool surface depends on deployment profile:
 
-- Hosted default: about **280 tools**
-- Hosted `?toolsets=core` (recommended): about **29 tools**
+- Hosted and self-hosted default: **2 tools** listed (`search_tools` and `call_tool`, which reach every tool)
+- `?toolsets=all`: about **650 tools** listed
 - Hosted slim profile (deprecated): about **85 tools**
-- Self-hosted default: about **280 tools**
 
 ### Custom Agentic Tools
 
@@ -700,7 +709,7 @@ The default tool surface depends on deployment profile:
 - `get_oncall_shift_metrics`
 - `get_server_version`
 - `get_shift_incidents`
-- `list_endpoints`
+- `list_endpoints` (deprecated: use `search_tools`; removed in the next major release)
 - `list_investigations`
 - `list_incidents`
 - `list_shifts`
@@ -834,9 +843,15 @@ update_incident_form_field_selection
 update_workflow_task
 ```
 
-**Major Expansion**: This version includes 50+ new endpoints covering communications, dashboards, playbooks, post-incident reviews, monitoring, and advanced form management - while carefully excluding security-sensitive operations like API key management, user creation/deletion, role management, and webhook configuration.
+Every public Rootly API operation is a tool, deletes included when write tools are enabled, so the MCP can do whatever your API key can. The only operations left out are the legacy alert routing rules (replaced by alert routes) and ones that answer with a stream, which a tool call cannot return.
 
-Delete operations remain disabled in the default tool surface.
+**Confirmation.** Every write and delete asks before it runs, and so does every call in the `admin` toolset (API keys, authorizations, secrets, roles and permission sets, webhooks, on-call pay reports, IP allowlist, verified domains, status page SAML, private agents, edge connectors), reads included, because they return keys and secrets. Reads elsewhere run without asking. How the server asks depends on the client:
+
+- A client that answers MCP input requests shows the preview and runs the call only if the user accepts.
+- On stdio, a client that supports elicitation is asked the same way.
+- Any other client gets the preview and a `confirmation_token` instead. Sending the same call again with that token runs it (through `call_tool`, pass it as `call_tool`'s `confirmation_token`). The token is valid for 5 minutes, only for the same tool and arguments, and only for the API key that asked. The agent should show the preview to the user and send the token only once they agree.
+
+Code Mode always uses the token. `ROOTLY_MCP_CONFIRM_WRITES=false` turns confirmation off for a self-hosted server.
 
 ## On-Call Health Integration (Self-Hosted Only)
 

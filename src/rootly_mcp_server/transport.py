@@ -1176,9 +1176,20 @@ class AuthenticatedHTTPXClient:
                 "(readonly=true / X-MCP-Readonly). Remove it and reconnect to make changes."
             )
 
+    def _refuse_non_public_operations(self, method: str, url: Any) -> None:
+        """Refuse any request that is not an operation in the public API spec."""
+        from .public_api import is_public
+
+        if not is_public(method, url, httpx2.URL(self._base_url).path):
+            raise RootlyValidationError(
+                f"Refused {method.upper()} {httpx2.URL(str(url)).path}: not an operation "
+                "of the public Rootly API."
+            )
+
     async def request(self, method: str, url: str, **kwargs):
         """Override request to transform parameters and ensure correct headers."""
         self._refuse_writes_when_readonly(method)
+        self._refuse_non_public_operations(method, url)
         self._check_for_unfilled_path_params(method, url)
         # Transform query parameters
         if "params" in kwargs:
@@ -1787,6 +1798,7 @@ class AuthenticatedHTTPXClient:
         Alert response stripping is also applied here for forward compatibility.
         """
         self._refuse_writes_when_readonly(request.method)
+        self._refuse_non_public_operations(request.method, request.url)
         self._check_for_unfilled_path_params(request.method, request.url)
         # In hosted mode, ensure Authorization header is present in the request.
         # The _session_auth_token ContextVar is set by AuthCaptureMiddleware
