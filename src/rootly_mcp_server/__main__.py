@@ -352,10 +352,12 @@ async def _forward_streamable_http_request(selected_app: Any, request: "Request"
     """Hand a streamable-HTTP request to the MCP ASGI app.
 
     A client that hangs up before its POST body arrives makes
-    ``Request.body()`` raise ``ClientDisconnect``. mcp 2.x's handler for
-    2026-07-28-era requests (``handle_modern_request``) does not catch it,
-    so without this it reaches uvicorn as "Exception in ASGI application"
-    with a full traceback for what is ordinary client behaviour.
+    ``Request.body()`` raise ``ClientDisconnect``. Before mcp 2.4.0, the
+    handler for 2026-07-28-era requests (``handle_modern_request``) did not
+    catch it, so without this it reaches uvicorn as "Exception in ASGI
+    application" with a full traceback for what is ordinary client behaviour.
+    mcp 2.4.0 and later catch it themselves; this stays for the older
+    versions ``pyproject.toml`` still allows.
 
     Only ``ClientDisconnect`` is caught. Nothing is written for it: the
     returned empty ``Response`` is the same trailer every request already
