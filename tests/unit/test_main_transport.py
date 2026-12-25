@@ -951,8 +951,9 @@ async def _post_then_disconnect(app: Any, path: str) -> list[dict[str, Any]]:
 async def test_dual_http_client_disconnect_mid_body_is_not_an_error(path, caplog):
     """A client hanging up mid-body is not a server error.
 
-    mcp 2.x's modern-protocol handler lets starlette's ClientDisconnect escape,
-    which uvicorn logged as "Exception in ASGI application" with a traceback.
+    Before 2.4.0, mcp 2.x's modern-protocol handler let starlette's
+    ClientDisconnect escape, which uvicorn logged as "Exception in ASGI
+    application" with a traceback. mcp 2.4.0 catches it and answers 400.
     """
     from fastmcp import FastMCP
 
@@ -967,11 +968,11 @@ async def test_dual_http_client_disconnect_mid_body_is_not_an_error(path, caplog
 
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("Client disconnected" in r.getMessage() for r in caplog.records)
-    # The MCP app wrote nothing; the only possible message is the empty
-    # trailer the endpoint always returns, which uvicorn drops once the
-    # client is gone.
+    # mcp >= 2.4.0 writes a 400 for wrapping middleware; older versions write
+    # nothing. The 200 is the empty trailer the endpoint always returns.
+    # uvicorn drops both once the client is gone.
     statuses = [m.get("status") for m in sent if m["type"] == "http.response.start"]
-    assert statuses in ([], [200])
+    assert statuses in ([], [200], [400, 200])
 
 
 @pytest.mark.parametrize(
