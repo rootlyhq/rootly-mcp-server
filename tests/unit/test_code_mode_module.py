@@ -1,14 +1,17 @@
 """Tests for Rootly Code Mode helpers."""
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastmcp.exceptions import ToolError
 from fastmcp.experimental.transforms.code_mode import CodeMode, MontySandboxProvider
 from fastmcp.tools.function_tool import FunctionTool
 
 from rootly_mcp_server.code_mode import (
+    CODE_MODE_MAX_CONCURRENT_PER_CALLER,
     DEFAULT_CODE_MODE_MAX_TOOL_CALLS,
     DEFAULT_CODE_MODE_PATH,
     EXECUTE_DESCRIPTION,
@@ -24,7 +27,9 @@ from rootly_mcp_server.code_mode import (
     create_rootly_codemode_server,
     resolve_tool_name,
 )
+from rootly_mcp_server.exceptions import GuidedScriptError
 from rootly_mcp_server.server import ToolSelectionMiddleware
+from rootly_mcp_server.transport import _session_authenticated_user, get_hosted_authenticated_user
 
 
 def test_code_mode_enabled_from_env_defaults_true():
@@ -576,7 +581,12 @@ def test_build_code_mode_transform_keeps_monty_resource_limits():
     provider = build_code_mode_transform().sandbox_provider
     assert isinstance(provider, MontySandboxProvider)
     # Monty 1.1 renamed max_duration_secs to max_feed_duration_secs (fastmcp 4.1).
-    assert provider.limits == {"max_feed_duration_secs": 30.0, "max_memory": 100_000_000}
+    assert provider.limits == {
+        "max_feed_duration_secs": 30.0,
+        "max_memory": 100_000_000,
+        "max_total_sleep_secs": 10.0,
+    }
+    assert build_code_mode_transform().wall_clock_timeout_secs == 120.0
 
 
 def test_code_mode_max_tool_calls_from_env(caplog):
@@ -715,3 +725,73 @@ def test_format_execute_exception_explains_the_tool_call_limit():
     assert message is not None
     assert message.startswith("Tool call limit exceeded: at most 50")
     assert "split the workflow across several execute calls" in message
+
+
+def _execute_with(run, **transform_attributes):
+    transform = cast(RootlyCodeMode, build_code_mode_transform())
+    transform.sandbox_provider = cast(Any, SimpleNamespace(run=run))
+    for name, value in transform_attributes.items():
+        setattr(transform, name, value)
+    execute_tool = cast(FunctionTool, transform._get_execute_tool())  # noqa: SLF001
+    ctx = SimpleNamespace(fastmcp=SimpleNamespace(list_tools=AsyncMock(return_value=[])))
+    return transform, lambda: execute_tool.fn("return 1", ctx=ctx)
+
+
+async def test_execute_is_bounded_in_elapsed_time():
+    async def run(code, **_):
+        await asyncio.sleep(30)
+
+    transform, execute = _execute_with(run, wall_clock_timeout_secs=0.05)
+
+    with pytest.raises(GuidedScriptError, match="time limit for one execute call"):
+        await execute()
+    assert transform._caller_slots._callers == {}  # noqa: SLF001
+
+
+async def test_concurrent_scripts_are_capped_per_caller():
+    running: dict[str, int] = {}
+    peak: dict[str, int] = {}
+    release = asyncio.Event()
+
+    async def run(code, **_):
+        caller = (get_hosted_authenticated_user() or {})["id"]
+        running[caller] = running.get(caller, 0) + 1
+        peak[caller] = max(peak.get(caller, 0), running[caller])
+        await release.wait()
+        running[caller] -= 1
+        return "done"
+
+    transform, execute = _execute_with(run)
+
+    async def as_caller(caller: str):
+        _session_authenticated_user.set({"id": caller})
+        return await execute()
+
+    tasks = [asyncio.create_task(as_caller("a")) for _ in range(8)]
+    tasks.append(asyncio.create_task(as_caller("b")))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    # One caller at its cap does not hold up another.
+    assert running == {"a": CODE_MODE_MAX_CONCURRENT_PER_CALLER, "b": 1}
+
+    release.set()
+    assert await asyncio.gather(*tasks) == ["done"] * 9
+    assert peak["a"] == CODE_MODE_MAX_CONCURRENT_PER_CALLER
+    assert transform._caller_slots._callers == {}  # noqa: SLF001
+
+
+async def test_sandbox_failure_is_reported_without_runtime_details(caplog):
+    class MontyCrashedError(Exception):
+        pass
+
+    async def run(code, **_):
+        raise MontyCrashedError("worker crashed at /build/lib.rs:1\nNo module named 'x'")
+
+    _, execute = _execute_with(run)
+
+    with caplog.at_level("ERROR"), pytest.raises(ToolError) as caught:
+        await execute()
+
+    assert "stopped unexpectedly" in str(caught.value)
+    assert "lib.rs" not in str(caught.value)
+    assert "lib.rs" in caplog.text

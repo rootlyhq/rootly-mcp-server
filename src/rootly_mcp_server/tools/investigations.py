@@ -8,6 +8,8 @@ from typing import Annotated, Any, Protocol
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from ..validators import path_segment
+
 InvestigationId = Annotated[str, Field(description="Investigation id (UUID).")]
 
 
@@ -144,7 +146,8 @@ def register_investigation_tools(
                 if not latest["investigations"]:
                     return mcp_error.tool_error("No investigation found.", "not_found")
                 investigation_id = str(latest["investigations"][0]["id"])
-            body = await _request("GET", f"/v1/ai/investigations/{investigation_id}")
+            segment = path_segment(investigation_id, "investigation_id")
+            body = await _request("GET", f"/v1/ai/investigations/{segment}")
             return {"investigation": _flatten(body["data"])}
         except Exception as exc:
             return _error(exc)
@@ -210,9 +213,10 @@ def register_investigation_tools(
     async def cancel_investigation(investigation_id: InvestigationId) -> dict[str, Any]:
         """Cancel a running investigation."""
         try:
+            segment = path_segment(investigation_id, "investigation_id")
             body = await _request(
                 "POST",
-                f"/v1/ai/investigations/{investigation_id}/cancel",
+                f"/v1/ai/investigations/{segment}/cancel",
                 json={"data": {"type": "investigations", "attributes": {}}},
             )
         except Exception as exc:

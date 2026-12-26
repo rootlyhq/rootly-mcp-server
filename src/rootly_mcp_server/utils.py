@@ -9,6 +9,8 @@ import re
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
+from .telemetry_scrubber import redact_telemetry_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -31,17 +33,24 @@ def _sanitize_log_excerpt(value: Any, max_length: int = _MAX_LOG_EXCERPT_CHARS) 
     if value in (None, ""):
         return ""
 
-    text = str(value).replace("\r\n", "\n").strip()
+    # Bound the work on large bodies before running the patterns over them.
+    text = str(value)[: max_length * 10].replace("\r\n", "\n").strip()
     text = re.sub(r"/[\w/.-]+\.py", "[file]", text)
     text = re.sub(r"C:\\[\w\\.-]+\.py", "[file]", text)
     text = re.sub(r'File "[^"]+"', 'File "[file]"', text)
-    text = re.sub(r"Bearer\s+[A-Za-z0-9._~\-]+", "Bearer ***REDACTED***", text, flags=re.I)
-    text = re.sub(r"\brootly_[A-Za-z0-9]+\b", "rootly_***REDACTED***", text)
+    text = re.sub(r"Bearer\s+[A-Za-z0-9._~+/=\-]+", "Bearer ***REDACTED***", text, flags=re.I)
+    text = re.sub(r"\brootly_(?!mcp_server\b)[A-Za-z0-9_-]+", "rootly_***REDACTED***", text)
+    text = redact_telemetry_text(text)
 
     if len(text) > max_length:
         text = text[:max_length] + "..."
 
     return text
+
+
+def _sanitize_log_line(value: Any, max_length: int = _MAX_LOG_EXCERPT_CHARS) -> str:
+    """Sanitize text for a line-oriented log record: one value, one line."""
+    return " ".join(_sanitize_log_excerpt(value, max_length).split())
 
 
 def _format_traceback_excerpt(tb_text: str) -> str:

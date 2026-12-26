@@ -136,3 +136,76 @@ class TestAuthRejectedEvent:
         assert "ConnectError" in event["traceback_excerpt"]
         assert len(event["token_fingerprint"]) == 16
         assert "rootly_secret123" not in json.dumps(event)
+
+
+class TestTokenCache:
+    """Refused tokens never cost authenticated callers anything."""
+
+    @staticmethod
+    def _middleware(monkeypatch, *, size: int = 10_000, refusals: int = 10_000):
+        middleware = transport.AuthCaptureMiddleware(app=None)
+        monkeypatch.setattr(middleware, "_MAX_CACHE_SIZE", size, raising=False)
+        monkeypatch.setattr(middleware, "_MAX_REFUSALS_PER_CLIENT", refusals, raising=False)
+        probed: list[str] = []
+
+        async def probe(auth_header: str):
+            probed.append(auth_header)
+            if "good" in auth_header:
+                return {"id": auth_header}, None
+            return None, {"reason": "upstream_rejected", "upstream_status": 401}
+
+        monkeypatch.setattr(middleware, "_probe_upstream", probe)
+        return middleware, probed
+
+    async def test_refused_tokens_do_not_displace_authenticated_callers(self, monkeypatch):
+        middleware, probed = self._middleware(monkeypatch, size=5)
+        await middleware._check_token("Bearer good")
+        for i in range(20):
+            await middleware._check_token(f"Bearer bad{i}")
+        assert len(middleware._refused_cache) == 5
+
+        user, _ = await middleware._check_token("Bearer good")
+
+        assert user == {"id": "Bearer good"}
+        assert probed.count("Bearer good") == 1
+
+    async def test_oldest_entry_leaves_a_full_cache(self, monkeypatch):
+        middleware, probed = self._middleware(monkeypatch, size=2)
+        for name in ("good1", "good2", "good3", "good3", "good1"):
+            await middleware._check_token(f"Bearer {name}")
+
+        assert [p.removeprefix("Bearer ") for p in probed] == ["good1", "good2", "good3", "good1"]
+
+    async def test_refusals_are_limited_per_client(self, monkeypatch):
+        middleware, probed = self._middleware(monkeypatch, refusals=3)
+        await middleware._check_token("Bearer good", "10.0.0.1")
+        results = [await middleware._check_token(f"Bearer bad{i}", "10.0.0.1") for i in range(5)]
+
+        assert [r[1]["reason"] for r in results if r[1]] == ["upstream_rejected"] * 3 + [
+            "rate_limited"
+        ] * 2
+        assert len(probed) == 4
+        # A cached caller at the same address, and any other address, are unaffected.
+        assert (await middleware._check_token("Bearer good", "10.0.0.1"))[0]
+        assert (await middleware._check_token("Bearer good2", "10.0.0.2"))[0]
+
+        # The limit lifts with the window.
+        middleware._refusal_window_start -= middleware._REFUSAL_WINDOW_SECS
+        assert (await middleware._check_token("Bearer good3", "10.0.0.1"))[0]
+
+    @pytest.mark.parametrize("token", ["a b", "a\u00e9", '"x"', "x" * 8193])
+    async def test_malformed_tokens_are_not_probed(self, monkeypatch, token):
+        middleware, probed = self._middleware(monkeypatch)
+
+        assert await middleware._check_token(f"Bearer {token}") == (
+            None,
+            {"reason": "malformed_token"},
+        )
+        assert probed == []
+
+    async def test_limited_client_gets_429(self, monkeypatch):
+        monkeypatch.setattr(transport.AuthCaptureMiddleware, "_MAX_REFUSALS_PER_CLIENT", 0)
+        status, events = await _call_middleware([(b"authorization", b"Bearer tok")])
+
+        assert status == 429
+        assert events[0]["reason"] == "rate_limited"

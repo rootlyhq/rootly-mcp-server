@@ -17,7 +17,7 @@ from pydantic import AliasChoices, Field
 from .. import transport
 from ..exceptions import RootlyAPIError, RootlyValidationError
 from ..och_client import OnCallHealthClient
-from ..validators import validate_page_params
+from ..validators import path_segment, validate_page_params
 
 JsonDict = dict[str, Any]
 MakeAuthenticatedRequest = Callable[..., Awaitable[Any]]
@@ -1646,7 +1646,7 @@ def register_oncall_tools(
         once; a 4xx is not. Any request still failing raises, so a partial or
         failed fetch is never returned as "no shifts".
         """
-        path = f"/v1/schedules/{schedule_id}/shifts"
+        path = f"/v1/schedules/{path_segment(schedule_id, 'schedule_id')}/shifts"
         # Every */shifts path has a cap; read it from the transport constants
         # so the split cannot drift from the validation that enforces it.
         limit_days = cast(int, _shift_window_limit_days(path))
@@ -3215,7 +3215,7 @@ def register_oncall_tools(
             rotations_report: dict[str, Any] = {}
             try:
                 rotations = await _fetch_all_pages(
-                    f"/v1/schedules/{schedule_id}/schedule_rotations",
+                    f"/v1/schedules/{path_segment(schedule_id, 'schedule_id')}/schedule_rotations",
                     semaphore,
                     required=True,
                     report=rotations_report,
@@ -3276,7 +3276,7 @@ def register_oncall_tools(
                 rotation_results = await asyncio.gather(
                     *(
                         _fetch_all_pages(
-                            f"/v1/schedule_rotations/{rotation_id}/schedule_rotation_users",
+                            f"/v1/schedule_rotations/{path_segment(rotation_id)}/schedule_rotation_users",
                             semaphore,
                             required=True,
                             report=member_reports[rotation_id],

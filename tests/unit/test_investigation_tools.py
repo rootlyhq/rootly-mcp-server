@@ -226,3 +226,15 @@ async def test_get_investigation_error_without_code_shows_only_the_title():
 
     assert result["message"] == "Not found or unauthorized"
     assert result["details"]["upstream_status"] == 404
+
+
+@pytest.mark.parametrize("investigation_id", ["a/b", "..", "a?b=c", "a#b", "a%2fb", "a b"])
+@pytest.mark.parametrize("tool", ["get_investigation", "cancel_investigation"])
+async def test_investigation_id_must_be_a_plain_identifier(tool, investigation_id):
+    mcp, request = FakeMCP(), AsyncMock()
+    register_investigation_tools(mcp, request, FakeMCPError)
+
+    result = await mcp.tools[tool](investigation_id=investigation_id)
+
+    assert "Invalid investigation_id" in result["message"]
+    request.assert_not_awaited()

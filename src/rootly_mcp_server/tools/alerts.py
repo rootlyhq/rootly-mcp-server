@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Protocol
-from urllib.parse import quote
 
 from mcp.types import ToolAnnotations
 from pydantic import Field
+
+from ..validators import path_segment
 
 JsonDict = dict[str, Any]
 MakeAuthenticatedRequest = Callable[..., Awaitable[Any]]
@@ -62,7 +63,7 @@ def register_alert_tools(
             # (undocumented but supported), so a single point lookup avoids
             # listing/filtering altogether.
             response = await make_authenticated_request(
-                "GET", f"/v1/alerts/{quote(alert_short_id, safe='')}"
+                "GET", f"/v1/alerts/{path_segment(alert_short_id, 'short_id')}"
             )
             if response.status_code == 404:
                 return mcp_error.tool_error(

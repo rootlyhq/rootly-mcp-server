@@ -127,16 +127,14 @@ class TestGetAlertByShortId:
         assert result["short_id"] == "PhIQtP"
 
     @pytest.mark.asyncio
-    async def test_url_encodes_short_id(self):
-        """Defensive: even though short_ids are alphanumeric in practice,
-        anything reaching the path segment must be URL-encoded."""
+    @pytest.mark.parametrize("short_id", ["a b", "..", "a?b"])
+    async def test_rejects_a_short_id_that_is_not_an_identifier(self, short_id):
         tools, request = _register()
-        request.return_value = _ok_response(_alert_payload(short_id="x/y"))
 
-        await tools["get_alert_by_short_id"]("a b")
+        result = await tools["get_alert_by_short_id"](short_id)
 
-        args, _ = request.call_args
-        assert args == ("GET", "/v1/alerts/a%20b")
+        assert result["error"] is True
+        request.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_returns_not_found_on_404(self):

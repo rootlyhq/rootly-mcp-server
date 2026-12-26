@@ -1632,3 +1632,43 @@ class TestNestedCollectionDetection:
         C = transport.AuthenticatedHTTPXClient
         assert C._path_is_nested_collection("https://api.rootly.com/v1/schedules") is False
         assert C._path_is_nested_collection("https://api.rootly.com/v1/incidents/1") is False
+
+
+class TestErrorLogLine:
+    @pytest.mark.asyncio
+    async def test_upstream_error_is_logged_redacted_on_one_line(self, caplog):
+        body = "Authorization: Basic dXNlcjpwYXNz\naccess_token=abc123def\r\n{}\u2028end"
+        with patch.object(
+            transport.AuthenticatedHTTPXClient, "_get_api_token", return_value="token"
+        ):
+            client = transport.AuthenticatedHTTPXClient(hosted=False)
+        client.client.request = AsyncMock(
+            return_value=httpx2.Response(
+                500, text=body, request=httpx2.Request("GET", "https://api.rootly.com/v1/teams")
+            )
+        )
+
+        with caplog.at_level("ERROR", logger=transport.logger.name):
+            await client.request("GET", "/v1/teams")
+
+        [record] = caplog.records
+        message = record.getMessage()
+        assert "HTTP 500 error for GET /v1/teams" in message
+        assert len(message.splitlines()) == 1
+        assert "dXNlcjpwYXNz" not in message
+        assert "abc123def" not in message
+
+    @pytest.mark.parametrize(
+        ("text", "secret"),
+        [
+            ("Bearer abc+def/ghi==", "def"),
+            ("rootly_abc-def_ghi", "def"),
+            ("x-api-key: sk-live-9f8e7d6c5b4a", "9f8e7d6c5b4a"),
+        ],
+    )
+    def test_excerpts_redact_whole_credentials(self, text, secret):
+        assert secret not in transport._sanitize_log_excerpt(text)
+
+    def test_excerpts_keep_the_package_name(self):
+        text = "rootly_mcp_server.transport failed"
+        assert transport._sanitize_log_excerpt(text) == text
