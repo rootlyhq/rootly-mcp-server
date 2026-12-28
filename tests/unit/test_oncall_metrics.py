@@ -311,3 +311,104 @@ class TestOncallMetricsInputValidation:
         user_id_list = [uid.strip() for uid in user_ids_str.split(",") if uid.strip()]
 
         assert len(user_id_list) == 0
+
+
+def _days_on_call_tools(shifts):
+    """Register the real on-call tools against a fake API serving ``shifts``."""
+    from unittest.mock import AsyncMock, Mock
+
+    from test_oncall_handoff import FakeMCP, FakeMCPError
+
+    from rootly_mcp_server.tools.oncall import register_oncall_tools
+
+    def ok(payload):
+        response = Mock()
+        response.status_code = 200
+        response.raise_for_status.return_value = None
+        response.json.return_value = payload
+        return response
+
+    def responder(method, url, params=None, **_):
+        if url == "/v1/shifts":
+            return ok({"data": shifts, "included": [], "meta": {"total_pages": 1}})
+        return ok({"data": [], "meta": {"total_pages": 1}})
+
+    mcp = FakeMCP()
+    register_oncall_tools(
+        mcp=mcp,
+        make_authenticated_request=AsyncMock(side_effect=responder),
+        mcp_error=FakeMCPError(),
+    )
+    return mcp.tools
+
+
+def _user_shift(shift_id, starts_at, ends_at, user_id="u1"):
+    return {
+        "id": shift_id,
+        "attributes": {"starts_at": starts_at, "ends_at": ends_at, "schedule_id": "s1"},
+        "relationships": {"user": {"data": {"id": user_id}}},
+    }
+
+
+async def _user_metrics(*shifts):
+    tools = _days_on_call_tools(list(shifts))
+    result = await tools["get_oncall_shift_metrics"](
+        start_date="2026-07-01", end_date="2026-08-31", group_by="user"
+    )
+    assert "error" not in result, result
+    return {m["user_id"]: m for m in result["metrics"]}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+class TestDaysOnCallExclusiveEnd:
+    """ends_at is exclusive: a shift ending at 00:00 does not touch that day."""
+
+    async def test_24h_shift_ending_at_midnight_counts_one_day(self):
+        metrics = await _user_metrics(
+            _user_shift("a", "2026-08-02T00:00:00Z", "2026-08-03T00:00:00Z")
+        )
+        assert metrics["u1"]["days_on_call"] == 1
+        assert metrics["u1"]["total_hours"] == 24
+        assert metrics["u1"]["shift_count"] == 1
+
+    async def test_week_ending_monday_midnight_counts_seven_days(self):
+        metrics = await _user_metrics(
+            _user_shift("a", "2026-08-03T00:00:00Z", "2026-08-10T00:00:00Z")
+        )
+        assert metrics["u1"]["days_on_call"] == 7
+        assert metrics["u1"]["total_hours"] == 168
+        assert metrics["u1"]["shift_count"] == 1
+
+    async def test_shift_ending_after_midnight_counts_both_days(self):
+        metrics = await _user_metrics(
+            _user_shift("a", "2026-08-02T20:00:00Z", "2026-08-03T00:00:01Z")
+        )
+        assert metrics["u1"]["days_on_call"] == 2
+
+    async def test_back_to_back_daily_shifts_count_each_day_once(self):
+        metrics = await _user_metrics(
+            _user_shift("a", "2026-08-02T00:00:00Z", "2026-08-03T00:00:00Z"),
+            _user_shift("b", "2026-08-03T00:00:00Z", "2026-08-04T00:00:00Z"),
+            _user_shift("c", "2026-08-04T00:00:00Z", "2026-08-05T00:00:00Z"),
+        )
+        assert metrics["u1"]["days_on_call"] == 3
+        assert metrics["u1"]["total_hours"] == 72
+        assert metrics["u1"]["shift_count"] == 3
+
+    async def test_midnight_is_taken_in_the_offset_the_api_sent(self):
+        # 00:00-07:00 is 07:00 UTC: the day boundary is the API's own midnight.
+        metrics = await _user_metrics(
+            _user_shift("a", "2026-08-02T00:00:00-07:00", "2026-08-03T00:00:00-07:00"),
+            _user_shift("b", "2026-08-02T00:00:00Z", "2026-08-03T07:00:00Z", user_id="u2"),
+        )
+        assert metrics["u1"]["days_on_call"] == 1
+        assert metrics["u2"]["days_on_call"] == 2
+
+    async def test_zero_length_shift_counts_no_days(self):
+        metrics = await _user_metrics(
+            _user_shift("a", "2026-08-02T10:00:00Z", "2026-08-02T10:00:00Z")
+        )
+        assert metrics["u1"]["days_on_call"] == 0
+        assert metrics["u1"]["total_hours"] == 0
+        assert metrics["u1"]["shift_count"] == 1

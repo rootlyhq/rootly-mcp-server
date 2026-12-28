@@ -537,9 +537,14 @@ def register_oncall_tools(
                         end_dt = datetime.fromisoformat(ends_at.replace("Z", "+00:00"))
                         duration_hours = (end_dt - start_dt).total_seconds() / 3600
 
-                        # Track all unique calendar days this shift spans
+                        # Track all unique calendar days this shift spans, in the
+                        # offset the API sent. ends_at is exclusive, so a shift
+                        # ending at 00:00 does not touch that day, and a shift
+                        # with no duration touches none.
                         shift_start_date = start_dt.date()
-                        shift_end_date = end_dt.date()
+                        shift_end_date = (end_dt - timedelta(microseconds=1)).date()
+                        if end_dt <= start_dt:
+                            shift_end_date = shift_start_date - timedelta(days=1)
                         while shift_start_date <= shift_end_date:
                             shift_days.add(shift_start_date)
                             shift_start_date += timedelta(days=1)
