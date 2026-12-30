@@ -30,35 +30,46 @@ async def test_events_are_off_by_default(mock_environment_token, monkeypatch):
         await _event_types(server)
 
 
-async def test_the_flag_exposes_investigation_finished(mock_environment_token):
+EXPECTED_EVENT_NAMES = sorted([
+    "investigation.finished",
+    "incident.updated",
+    "alert.updated",
+    "action_item.updated",
+    "pulse.created",
+])
+
+
+async def test_the_flag_exposes_all_events(mock_environment_token):
     server = create_rootly_mcp_server(swagger_path=SWAGGER_PATH, enable_events=True)
 
     types = await _event_types(server)
 
-    assert [event.name for event in types] == ["investigation.finished"]
+    assert sorted(event.name for event in types) == EXPECTED_EVENT_NAMES
 
 
 async def test_the_environment_variable_enables_events(mock_environment_token, monkeypatch):
     monkeypatch.setenv("ROOTLY_MCP_ENABLE_EVENTS", "1")
     server = create_rootly_mcp_server(swagger_path=SWAGGER_PATH)
 
-    assert [event.name for event in await _event_types(server)] == ["investigation.finished"]
+    assert sorted(event.name for event in await _event_types(server)) == EXPECTED_EVENT_NAMES
 
 
 async def test_hosted_servers_offer_poll_only(mock_environment_token):
     server = create_rootly_mcp_server(swagger_path=SWAGGER_PATH, hosted=True, enable_events=True)
 
-    (event,) = await _event_types(server)
+    types = await _event_types(server)
 
-    assert list(event.delivery) == ["poll"]
+    for event in types:
+        assert list(event.delivery) == ["poll"]
 
 
 async def test_local_servers_offer_poll_and_push(mock_environment_token):
     server = create_rootly_mcp_server(swagger_path=SWAGGER_PATH, enable_events=True)
 
-    (event,) = await _event_types(server)
+    types = await _event_types(server)
 
-    assert list(event.delivery) == ["poll", "push"]
+    for event in types:
+        assert list(event.delivery) == ["poll", "push"]
 
 
 async def test_code_mode_servers_never_advertise_events(mock_environment_token, monkeypatch):
@@ -71,7 +82,14 @@ async def test_code_mode_servers_never_advertise_events(mock_environment_token, 
 
 def test_a_missing_package_gives_a_clear_error(mock_environment_token, monkeypatch):
     monkeypatch.setitem(sys.modules, "fastmcp_events", None)
-    monkeypatch.delitem(sys.modules, "rootly_mcp_server.events.investigations", raising=False)
+    for mod in (
+        "rootly_mcp_server.events.investigations",
+        "rootly_mcp_server.events.incidents",
+        "rootly_mcp_server.events.alerts",
+        "rootly_mcp_server.events.action_items",
+        "rootly_mcp_server.events.pulses",
+    ):
+        monkeypatch.delitem(sys.modules, mod, raising=False)
 
     with pytest.raises(RuntimeError, match=r"rootly-mcp-server\[events\]"):
         create_rootly_mcp_server(swagger_path=SWAGGER_PATH, enable_events=True)
