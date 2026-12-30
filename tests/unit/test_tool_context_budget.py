@@ -92,6 +92,6 @@ async def test_measurement_ignores_tool_list_settings_in_the_environment(monkeyp
 
 def test_core_toolset_is_small(measured):
     # ?toolsets=core is the small surface we recommend; keep it small.
-    chars = sum(s.chars for s in measured["hosted_core"])
+    chars = sum(s.chars for s in measured["hosted_default"])
     assert chars < 60_000, f"core toolset is {chars:,} chars"
-    assert len(measured["hosted_core"]) <= 35
+    assert len(measured["hosted_default"]) <= 35

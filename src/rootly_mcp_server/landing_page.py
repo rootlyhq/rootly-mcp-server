@@ -374,8 +374,9 @@ def render_landing_page(base_url: str, endpoints: McpEndpoints) -> str:
             _endpoint(
                 streamable_url,
                 "Classic" if code_mode_url else "Recommended",
-                "Streamable HTTP with every tool registered directly. Add"
-                " <code>?tool_profile=slim</code> for about 70 of them.",
+                "Streamable HTTP. Lists the core tools plus <code>search_tools</code> and"
+                " <code>call_tool</code>, which reach the rest; add"
+                " <code>?toolsets=all</code> to list every tool.",
             )
         )
     both_note = (

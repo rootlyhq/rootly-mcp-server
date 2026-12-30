@@ -117,6 +117,22 @@ def to_snake_case(name: str) -> str:
     return s.lower()
 
 
+_SUMMARY_FILLER = frozenset({"a", "an", "the"})
+_SUMMARY_VERBS = {"show": "get", "retrieves": "get", "lists": "list", "creates": "create"}
+
+
+def _operation_id_from_summary(summary: Any) -> str | None:
+    """Name an operation the spec left without an operationId: "Show a verified
+    domain" -> ``get_verified_domain``. Otherwise FastMCP would name the tool
+    from the summary verbatim (``Show_a_verified_domain``)."""
+    words = re.findall(r"[a-z0-9]+", str(summary or "").lower())
+    words = [w for w in words if w not in _SUMMARY_FILLER]
+    if not words:
+        return None
+    words[0] = _SUMMARY_VERBS.get(words[0], words[0])
+    return "_".join(words)
+
+
 def snakecase_operation_ids(spec: dict[str, Any]) -> dict[str, str]:
     """Rewrite every ``operationId`` in ``spec.paths`` to snake_case in place.
 
@@ -138,6 +154,9 @@ def snakecase_operation_ids(spec: dict[str, Any]) -> dict[str, str]:
                 continue
             op_id = op.get("operationId")
             if not op_id:
+                derived = _operation_id_from_summary(op.get("summary"))
+                if derived:
+                    op["operationId"] = derived
                 continue
             snake = to_snake_case(op_id)
             if snake != op_id:
@@ -385,6 +404,10 @@ _OPERATION_DESCRIPTIONS: dict[str, str] = {
         "Replacing rules may assign new ids, so historical alerts may match no "
         "current rule; report that the historical route could not be verified."
     ),
+    "create_incident_status_page": (
+        "Post an update about an incident to a status page: the message subscribers "
+        "see, and the status it shows."
+    ),
     "get_alert_route": (
         "Get one alert route by its route id. A rule id from an alert's "
         "`data.attributes.data.routing_rules[].id` is not a route id; to go from "
@@ -473,6 +496,9 @@ def _filter_openapi_spec(
     Returns:
         A filtered OpenAPI specification with cleaned schema references.
     """
+    # server_defaults imports this module, so the policy is read at call time.
+    from . import server_defaults
+
     # Use deepcopy to ensure all nested structures are properly copied
     filtered_spec = deepcopy(spec)
 
@@ -486,6 +512,8 @@ def _filter_openapi_spec(
         # Older bundled specs still include this retired endpoint. Do not
         # regenerate a progress tool after removing the curated implementation.
         if _normalize_path_template(path) == "/v1/ai/investigations/{}/progress":
+            continue
+        if server_defaults.is_excluded(path):
             continue
         if path in allowed_path_set:
             filtered_paths[path] = path_item
@@ -523,6 +551,13 @@ def _filter_openapi_spec(
         )
         if not allow_delete:
             path_item.pop("delete", None)
+        for method in [
+            m
+            for m, operation in path_item.items()
+            if server_defaults.is_excluded(path, m)
+            or (isinstance(operation, dict) and server_defaults.streams(operation))
+        ]:
+            path_item.pop(method)
         # Operations the API marks deprecated are never tools: they cost every
         # client context for endpoints with a supported replacement, and an
         # allowlist entry or a spec refresh must not bring them back.

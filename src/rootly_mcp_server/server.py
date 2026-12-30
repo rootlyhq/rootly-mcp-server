@@ -21,11 +21,13 @@ from fastmcp import FastMCP
 
 from . import (
     audit,
+    confirmation,
     legacy_server,
     payload_stripping,
     server_defaults,
     spec_transform,
     tool_arguments,
+    tool_search,
     toolsets,
     transport,
 )
@@ -902,6 +904,17 @@ class IncidentReferenceMiddleware(fastmcp_middleware.Middleware):
         return await call_next(context)
 
 
+def _sensitive_tool_names(spec: dict[str, Any]) -> set[str]:
+    return {
+        spec_transform.to_snake_case(operation["operationId"])
+        for path, path_item in spec.get("paths", {}).items()
+        for method, operation in path_item.items()
+        if isinstance(operation, dict)
+        and operation.get("operationId")
+        and server_defaults.is_sensitive(path, method)
+    }
+
+
 def _read_only_hint(tool: Any) -> bool | None:
     annotations = getattr(tool, "annotations", None)
     if annotations is None:
@@ -916,9 +929,9 @@ def _read_only_hint(tool: Any) -> bool | None:
 class ToolSelectionMiddleware(fastmcp_middleware.Middleware):
     """Shows and allows only the toolsets a request selected (see ``toolsets``).
 
-    ``tools/list`` is filtered; a ``tools/call`` to a tool outside the
-    selection is refused with the toolset that holds it, so a model (or a
-    user) learns the one-word fix rather than "unknown tool".
+    ``tools/list`` is filtered. Any tool may still be called (search_tools and
+    call_tool find and run the unlisted ones), except that a read-only
+    connection refuses tools that write.
     """
 
     def __init__(
@@ -978,25 +991,17 @@ class ToolSelectionMiddleware(fastmcp_middleware.Middleware):
             tool = await context.fastmcp_context.fastmcp.get_tool(name)
         except Exception:
             tool = None
-        if tool is None and not selection.readonly:
+        # Toolsets decide what is listed, not what may run: a tool outside the
+        # selection is reached through search_tools / call_tool. Read-only does
+        # decide what may run.
+        if not selection.readonly or name in tool_search.DISCOVERY_TOOLS:
             return await call_next(context)
-        if tool is not None and self._allows(selection, tool):
+        if tool is not None and _read_only_hint(tool) is True:
             return await call_next(context)
-        if selection.readonly and (tool is None or _read_only_hint(tool) is not True):
-            # Adding a toolset would not help: the read-only flag still refuses it.
-            raise GuidedToolError(
-                f"{name} is not available here: it writes, and this connection is "
-                "read-only. Remove readonly=true from the server URL (or the "
-                "X-MCP-Readonly header) and reconnect to use it."
-            )
-        toolset = self.tool_toolsets.get(name)
-        enable = sorted({*selection.toolsets, toolset or toolsets.ALL} - {toolsets.ALL}) or [
-            toolsets.ALL
-        ]
         raise GuidedToolError(
-            f"{name} is not available here: it is in the '{toolset}' toolset, which this "
-            f"connection did not select. Reconnect with ?toolsets={','.join(enable)} on the "
-            "server URL (or the X-MCP-Toolsets header) to use it."
+            f"{name} is not available here: it writes, and this connection is "
+            "read-only. Remove readonly=true from the server URL (or the "
+            "X-MCP-Readonly header) and reconnect to use it."
         )
 
 
@@ -1290,6 +1295,8 @@ def create_rootly_mcp_server(
     write_allowed_paths: list[str] | None = None,
     enabled_tools: set[str] | None = None,
     tool_selection: bool = True,
+    confirmation_prompts: bool = True,
+    confirmation_exempt: frozenset[str] = frozenset(),
     enable_events: bool | None = None,
 ) -> FastMCP:
     """
@@ -1318,9 +1325,6 @@ def create_rootly_mcp_server(
         A FastMCP server instance.
     """
     disable_subscriptions_listen()
-    # Set default allowed paths if none provided
-    if allowed_paths is None:
-        allowed_paths = DEFAULT_ALLOWED_PATHS
     if enable_write_tools is None:
         enable_write_tools = server_defaults.write_tools_enabled_from_env(default=True)
     if enabled_tools is None:
@@ -1338,10 +1342,19 @@ def create_rootly_mcp_server(
         # and point at this lookup for the fields, so it comes with them.
         if enabled_tools & {"create_workflow_task", "update_workflow_task"}:
             enabled_tools = enabled_tools | {spec_transform.WORKFLOW_TASK_PARAMS_SCHEMA_TOOL}
-    if delete_allowed_paths is None:
-        delete_allowed_paths = []
+    # Load the Swagger specification
+    swagger_spec = _load_swagger_spec(swagger_path)
+    logger.info(f"Loaded Swagger spec with {len(swagger_spec.get('paths', {}))} total paths")
+
+    # By default every public path of the loaded spec is a tool, so a spec
+    # refresh brings new endpoints with it.
+    spec_public_paths = server_defaults.public_paths(swagger_spec.get("paths", {}))
+    if allowed_paths is None:
+        allowed_paths = spec_public_paths
     if write_allowed_paths is None:
-        write_allowed_paths = DEFAULT_WRITE_ALLOWED_PATHS if enable_write_tools else []
+        write_allowed_paths = spec_public_paths if enable_write_tools else []
+    if delete_allowed_paths is None:
+        delete_allowed_paths = spec_public_paths if enable_write_tools else []
 
     # Add /v1 prefix to paths if not present
     allowed_paths_v1 = [
@@ -1354,11 +1367,7 @@ def create_rootly_mcp_server(
         f"/v1{path}" if not path.startswith("/v1") else path for path in write_allowed_paths
     ]
 
-    logger.info(f"Creating Rootly MCP Server with allowed paths: {allowed_paths_v1}")
-
-    # Load the Swagger specification
-    swagger_spec = _load_swagger_spec(swagger_path)
-    logger.info(f"Loaded Swagger spec with {len(swagger_spec.get('paths', {}))} total paths")
+    logger.info(f"Creating Rootly MCP Server with {len(allowed_paths_v1)} allowed paths")
 
     # Normalize every operationId to snake_case so the autogen tool surface is
     # uniformly snake_case (FastMCP derives tool names verbatim from operationIds).
@@ -1465,6 +1474,7 @@ def create_rootly_mcp_server(
     )
     # Alias middleware runs first so the historical camelCase names are rewritten
     # to snake_case before usage logging records the (canonical) tool name.
+    mcp.add_middleware(confirmation.ConfirmationTokenMiddleware())
     mcp.add_middleware(CamelCaseAliasMiddleware(camel_to_snake_aliases))
     # Inside the alias rewrite, so a camelCase name of a removed tool is
     # recognised too; ahead of tool selection, so read-only connections get
@@ -1494,6 +1504,14 @@ def create_rootly_mcp_server(
     )
     # Innermost, so usage logging still records the rejected call and its arg keys.
     mcp.add_middleware(PathArgumentValidationMiddleware())
+    # After validation, so a call that would be rejected anyway asks no one.
+    mcp.add_middleware(
+        confirmation.ConfirmationMiddleware(
+            _sensitive_tool_names(filtered_spec),
+            exempt=tool_search.DISCOVERY_TOOLS | confirmation_exempt,
+            prompts=confirmation_prompts,
+        )
+    )
 
     @mcp.custom_route("/healthz", methods=["GET"])
     @mcp.custom_route("/health", methods=["GET"])
@@ -1626,7 +1644,9 @@ def create_rootly_mcp_server(
         ),
     )
     def list_endpoints() -> list:
-        """List all available Rootly API endpoints with their descriptions."""
+        """Deprecated: use search_tools to find the tool for a task. Lists every Rootly
+        API endpoint with its description; removed in the next major release."""
+        logger.info("deprecated_tool_called tool=list_endpoints replacement=search_tools")
         endpoints = []
         for path, path_item in filtered_spec.get("paths", {}).items():
             for method, operation in path_item.items():
@@ -1775,6 +1795,10 @@ def create_rootly_mcp_server(
         enable_write_tools=enable_write_tools,
     )
 
+    # An explicit allowlist already names every tool a client gets, and Code
+    # Mode (no tool selection) has its own discovery tools.
+    if tool_selection and toolsets_apply:
+        tool_search.register_tool_search(mcp)
     if enable_events:
         _register_events(mcp, make_authenticated_request, hosted=hosted)
 
