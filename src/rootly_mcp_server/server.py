@@ -1273,9 +1273,21 @@ def _register_events(mcp: FastMCP, make_authenticated_request: Any, *, hosted: b
             "MCP events are enabled but fastmcp-events is not installed. "
             "Install it with: pip install 'rootly-mcp-server[events]'"
         ) from exc
-    from .events.investigations import register_investigation_events
+    from fastmcp_events import EventsExtension
 
-    register_investigation_events(mcp, make_authenticated_request, push=not hosted)
+    from .events.action_items import register_action_item_events
+    from .events.alerts import register_alert_events
+    from .events.incidents import register_incident_events
+    from .events.investigations import register_investigation_events
+    from .events.pulses import register_pulse_events
+
+    extension = EventsExtension(push=not hosted)
+    register_investigation_events(extension, make_authenticated_request)
+    register_incident_events(extension, make_authenticated_request)
+    register_alert_events(extension, make_authenticated_request)
+    register_action_item_events(extension, make_authenticated_request)
+    register_pulse_events(extension, make_authenticated_request)
+    mcp.add_extension(extension)
 
 
 def create_rootly_mcp_server(

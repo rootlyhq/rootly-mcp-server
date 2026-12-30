@@ -271,17 +271,7 @@ def build_investigation_reader(
     return read
 
 
-def register_investigation_events(
-    mcp: Any, make_authenticated_request: Request, *, push: bool = True
-) -> None:
-    """Serve ``investigation.finished`` from the caller's own view of the API.
-
-    Hosted deployments pass ``push=False``: they run stateless replicas that cannot hold
-    an ``events/stream`` response open, so clients poll instead.
-    """
-    from fastmcp_events import EventsExtension
-
-    extension = EventsExtension(push=push)
+def register_investigation_events(extension: Any, make_authenticated_request: Request) -> None:
+    """Register ``investigation.finished`` on a shared ``EventsExtension``."""
     extension.event(EVENT_NAME)(InvestigationFinished)
     extension.reader(InvestigationFinished)(build_investigation_reader(make_authenticated_request))
-    mcp.add_extension(extension)
