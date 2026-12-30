@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run ruff format and check on staged Python files before committing.
+# Stashes unstaged changes first so only staged content is formatted.
+set -e
+
+STAGED_PY=$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+if [ -z "$STAGED_PY" ]; then
+    exit 0
+fi
+
+if command -v .venv/bin/ruff &>/dev/null; then
+    RUFF=".venv/bin/ruff"
+elif command -v ruff &>/dev/null; then
+    RUFF="ruff"
+else
+    echo "Warning: ruff not found, skipping format check"
+    exit 0
+fi
+
+# Stash unstaged changes so ruff only touches what is staged.
+STASH_NAME="pre-commit-$(date +%s)"
+git stash push --keep-index --quiet -m "$STASH_NAME"
+STASHED=$?
+
+cleanup() {
+    if [ "$STASHED" -eq 0 ]; then
+        git stash pop --quiet 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+echo "$STAGED_PY" | xargs "$RUFF" format
+echo "$STAGED_PY" | xargs "$RUFF" check --fix
+echo "$STAGED_PY" | xargs git add
