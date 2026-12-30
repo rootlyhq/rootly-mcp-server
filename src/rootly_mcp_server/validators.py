@@ -5,9 +5,27 @@ This module provides validation functions for API inputs, parameters,
 and data structures.
 """
 
+import re
 from typing import Any
 
 from .exceptions import RootlyValidationError
+
+# Rootly identifiers are UUIDs, integers, short ids and slugs.
+_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._~-]{1,255}")
+
+
+def path_segment(value: Any, field_name: str = "id") -> str:
+    """Validate an identifier for use as a single segment of an API path.
+
+    Raises:
+        RootlyValidationError: If the value is not a plain identifier
+    """
+    segment = str(value).strip() if value is not None else ""
+    if not _PATH_SEGMENT.fullmatch(segment) or not segment.strip("."):
+        raise RootlyValidationError(
+            f"Invalid {field_name}: expected a plain identifier (letters, digits, '-', '_')."
+        )
+    return segment
 
 
 def validate_positive_integer(value: int, field_name: str, min_value: int = 1) -> int:
@@ -67,8 +85,6 @@ def validate_string(
         raise RootlyValidationError(f"{field_name} must be at most {max_length} characters")
 
     if pattern:
-        import re
-
         if not re.match(pattern, value):
             raise RootlyValidationError(f"{field_name} does not match required pattern")
 

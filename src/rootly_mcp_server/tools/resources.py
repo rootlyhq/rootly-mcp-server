@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from ..validators import path_segment
 from .incidents import _resolve_incident_reference_to_uuid
 
 JsonDict = dict[str, Any]
@@ -97,7 +98,9 @@ URL: {attributes.get("url", "N/A")}"""
     async def get_team_resource(team_id: str) -> JsonDict:
         """Expose team details as an MCP resource for easy reference and context."""
         try:
-            response = await make_authenticated_request("GET", f"/v1/teams/{team_id}")
+            response = await make_authenticated_request(
+                "GET", f"/v1/teams/{path_segment(team_id, 'team_id')}"
+            )
             response.raise_for_status()
             team_data = response.json()
 
@@ -192,7 +195,7 @@ Updated: {attributes.get("updated_at", "N/A")}"""
                         now = datetime.utcnow()
                         shifts_response = await make_authenticated_request(
                             "GET",
-                            f"/v1/schedules/{schedule_id}/shifts",
+                            f"/v1/schedules/{path_segment(schedule_id)}/shifts",
                             params={
                                 "from": (now - timedelta(hours=1)).isoformat(),
                                 "to": (now + timedelta(hours=1)).isoformat(),

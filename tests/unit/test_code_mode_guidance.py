@@ -453,8 +453,8 @@ def test_format_execute_exception_recognizes_sentry_shapes(message: str):
     [
         # ROOTLY-MCP-V8
         (
-            "import json\nreturn json.dumps({'a': 1}, default=str)",
-            "unexpected keyword argument 'default'",
+            "import json\nreturn json.dumps({'a': 1}, cls=str)",
+            "unexpected keyword argument 'cls'",
         ),
         (
             "import json, datetime\nreturn json.dumps({'at': datetime.datetime.now()})",
@@ -469,7 +469,7 @@ async def test_json_dumps_without_an_encoder_hook_is_explained(
 
     assert is_error
     assert error in text
-    assert "has no default= or cls= hook" in text
+    assert "has no cls= hook" in text
     assert ".isoformat()" in text
 
 
@@ -653,3 +653,21 @@ async def test_get_schema_alias_is_code_mode_only(server: FastMCP):
 
     assert any(isinstance(m, GetSchemaArgumentShapeMiddleware) for m in server.middleware)
     assert not any(isinstance(m, GetSchemaArgumentShapeMiddleware) for m in classic.middleware)
+
+
+async def test_json_dumps_default_hook_works(client: Client):
+    code = (
+        "import json, datetime\nreturn json.dumps({'at': datetime.date(2026, 1, 2)}, default=str)"
+    )
+    is_error, text = await _execute(client, {"code": code})
+
+    assert not is_error, text
+    assert "2026-01-02" in text
+
+
+async def test_sleeping_counts_against_the_execute_budget(client: Client):
+    code = "import asyncio\nfor _ in range(3):\n    await asyncio.sleep(5)\nreturn 1"
+    is_error, text = await _execute(client, {"code": code})
+
+    assert is_error
+    assert "sleep limit exceeded" in text

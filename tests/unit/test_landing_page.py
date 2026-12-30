@@ -7,6 +7,7 @@ import hashlib
 import html
 import json
 import re
+from html.parser import HTMLParser
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -77,10 +78,35 @@ def test_local_server_has_no_landing_page(monkeypatch):
     assert _get_root(server).status_code == 404
 
 
+def _inline_scripts(page: str) -> list[str]:
+    scripts: list[str] = []
+
+    class Parser(HTMLParser):
+        in_script = False
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "script":
+                self.in_script = True
+                scripts.append("")
+
+        def handle_endtag(self, tag):
+            if tag == "script":
+                self.in_script = False
+
+        def handle_data(self, data):
+            if self.in_script:
+                scripts[-1] += data
+
+    parser = Parser()
+    parser.feed(page)
+    parser.close()
+    return scripts
+
+
 def test_csp_allows_exactly_the_inline_script(hosted_server):
     response = _get_root(hosted_server)
 
-    scripts = re.findall(r"<script>(.*?)</script>", response.text, re.DOTALL)
+    scripts = _inline_scripts(response.text)
     assert len(scripts) == 1
     digest = base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode()
     csp = response.headers["content-security-policy"]

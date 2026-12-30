@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import difflib
 import json
@@ -10,7 +11,8 @@ import logging
 import math
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -37,9 +39,12 @@ from .server import ToolSelectionMiddleware, create_rootly_mcp_server
 from .spec_transform import to_snake_case
 from .tool_arguments import suggest_parameter, valid_parameters_line
 from .toolsets import ALL
+from .transport import get_hosted_authenticated_user
+from .utils import _sanitize_log_line
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
+    from pydantic_monty import ResourceLimits
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +75,16 @@ DEFAULT_CODE_MODE_PATH = "/mcp-codemode"
 # Same per-execute budget fastmcp's CodeMode applies by default.
 DEFAULT_CODE_MODE_MAX_TOOL_CALLS = 50
 CODE_MODE_MAX_TOOL_CALLS_ENV = "ROOTLY_CODE_MODE_MAX_TOOL_CALLS"
+# Resource budget of one execute(). The feed limit counts only time the script
+# itself runs, so sleeping and total elapsed time have their own bounds.
+CODE_MODE_LIMITS: ResourceLimits = {
+    "max_feed_duration_secs": 30.0,
+    "max_memory": 100_000_000,
+    "max_total_sleep_secs": 10.0,
+}
+CODE_MODE_WALL_CLOCK_SECS = 120.0
+# Scripts one caller may have running at once; further ones wait their turn.
+CODE_MODE_MAX_CONCURRENT_PER_CALLER = 5
 _TOOL_CALL_LIMIT_MARKER = "Tool call limit exceeded"
 _TOOL_NAME_PREFIXES = (
     "mcp__rootly-codemode__",
@@ -483,6 +498,12 @@ def _format_execute_exception(exc: Exception, tools: Sequence[Tool] = ()) -> str
             "`await call_tool(name, params)`, then gather the safe(...) calls."
         )
 
+    if "sleep limit exceeded" in message:
+        return (
+            f"{message}. Drop asyncio.sleep and polling loops: return what you have and "
+            "check again in a later execute call."
+        )
+
     if "suspension limit" in message:
         return (
             f"{message}. The script awaited too many times in one execute call. Await "
@@ -534,9 +555,9 @@ def _format_execute_exception(exc: Exception, tools: Sequence[Tool] = ()) -> str
 
     if _JSON_ENCODER_ERROR.search(message):
         return (
-            f"{message}. The sandbox's json.dumps has no default= or cls= hook. Return "
-            "the dict or list itself instead of a JSON string, and turn datetimes into "
-            "strings first with .isoformat()."
+            f"{message}. The sandbox's json.dumps has no cls= hook. Return the dict or "
+            "list itself instead of a JSON string; for datetimes, pass default=str or "
+            "convert them first with .isoformat()."
         )
 
     if _RESULT_SHAPE_ERROR.search(message):
@@ -572,8 +593,45 @@ def _format_execute_exception(exc: Exception, tools: Sequence[Tool] = ()) -> str
     return None
 
 
+# Raised when the sandbox itself fails, as opposed to the script running in it.
+_SANDBOX_FAILURE_TYPES = frozenset(
+    {"MontyCrashedError", "MontyConnectError", "MontyDisconnectError", "MontyShutdown"}
+)
+_SANDBOX_FAILURE_MESSAGE = (
+    "The Code Mode sandbox stopped unexpectedly while running this script. "
+    "Simplify the script, or split it across several execute calls, and try again."
+)
+
+
+class _CallerSlots:
+    """Caps how many scripts each caller runs at once."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        # caller -> (semaphore, scripts running or waiting). Dropped at zero.
+        self._callers: dict[str, tuple[asyncio.Semaphore, int]] = {}
+
+    @asynccontextmanager
+    async def hold(self, caller: str) -> AsyncIterator[None]:
+        semaphore, users = self._callers.get(caller) or (asyncio.Semaphore(self._limit), 0)
+        self._callers[caller] = (semaphore, users + 1)
+        try:
+            async with semaphore:
+                yield
+        finally:
+            _, users = self._callers[caller]
+            if users == 1:
+                del self._callers[caller]
+            else:
+                self._callers[caller] = (semaphore, users - 1)
+
+
 class RootlyCodeMode(CodeMode):
     """Rootly-specific Code Mode transform with friendlier execute ergonomics."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._caller_slots = _CallerSlots(CODE_MODE_MAX_CONCURRENT_PER_CALLER)
 
     def _build_discovery_tools(self) -> list[Tool]:
         # Attach read-only annotations to the actual Tool objects FastMCP exposes
@@ -671,12 +729,31 @@ class RootlyCodeMode(CodeMode):
             }
             external_functions["call_tool"] = call_tool
 
+            caller = (get_hosted_authenticated_user() or {}).get("id", "")
+            deadline = asyncio.timeout(transform.wall_clock_timeout_secs)
             try:
-                return await transform.sandbox_provider.run(
-                    code,
-                    external_functions=external_functions,
-                )
+                # Waiting for a slot counts against the deadline too.
+                async with deadline, transform._caller_slots.hold(caller):
+                    return await transform.sandbox_provider.run(
+                        code,
+                        external_functions=external_functions,
+                    )
             except Exception as exc:
+                if deadline.expired():
+                    raise GuidedScriptError(
+                        "The script exceeded the "
+                        f"{transform.wall_clock_timeout_secs:g}-second time limit for one "
+                        "execute call. Split the work across several execute calls, and "
+                        "run fewer of them at once."
+                    ) from exc
+                if type(exc).__name__ in _SANDBOX_FAILURE_TYPES:
+                    # Not the script's own error: the text describes our runtime.
+                    logger.error(
+                        "Code Mode sandbox failure (%s): %s",
+                        type(exc).__name__,
+                        _sanitize_log_line(exc),
+                    )
+                    raise ToolError(_SANDBOX_FAILURE_MESSAGE) from None
                 friendly_message = _format_execute_exception(exc, tools)
                 if friendly_message is not None:
                     raise GuidedScriptError(friendly_message) from exc
@@ -932,7 +1009,8 @@ def build_code_mode_transform(max_tool_calls: int | None = None) -> CodeMode:
     it comes from ``ROOTLY_CODE_MODE_MAX_TOOL_CALLS`` (default 50).
     """
     return RootlyCodeMode(
-        sandbox_provider=MontySandboxProvider(),
+        sandbox_provider=MontySandboxProvider(limits=CODE_MODE_LIMITS.copy()),
+        wall_clock_timeout_secs=CODE_MODE_WALL_CLOCK_SECS,
         max_tool_calls=(
             max_tool_calls if max_tool_calls is not None else code_mode_max_tool_calls_from_env()
         ),

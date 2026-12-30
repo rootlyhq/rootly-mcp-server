@@ -381,7 +381,7 @@ async def test_toolsets_query_param_reaches_the_filter_over_http(token):
     from rootly_mcp_server.__main__ import build_dual_http_app
     from rootly_mcp_server.transport import AuthCaptureMiddleware
 
-    async def valid(self, auth_header):
+    async def valid(self, auth_header, client_ip=""):
         return {"id": "1", "email": "u@example.test"}
 
     server = create_rootly_mcp_server(hosted=True, enable_write_tools=True)
@@ -475,7 +475,7 @@ async def test_tool_profile_request_logs_a_deprecation_event(token, monkeypatch)
 
     from rootly_mcp_server.transport import AuthCaptureMiddleware
 
-    async def valid(self, auth_header):
+    async def valid(self, auth_header, client_ip=""):
         return {"id": "1", "email": "u@example.test"}
 
     async def app(scope, receive, send):

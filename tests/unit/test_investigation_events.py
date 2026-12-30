@@ -19,6 +19,7 @@ from rootly_mcp_server.events.investigations import (
     InvestigationFinished,
     build_investigation_reader,
 )
+from rootly_mcp_server.exceptions import RootlyValidationError
 
 SERVER_NOW = "Wed, 16 Dec 2026 18:00:00 GMT"
 LATER = "Wed, 16 Dec 2026 19:00:00 GMT"
@@ -590,14 +591,11 @@ async def test_a_terminal_run_without_finished_at_is_skipped_not_fatal(reader, r
     assert [event.data["investigation_id"] for event in batch.events] == ["ok"]
 
 
-async def test_investigation_id_is_quoted_in_the_path(reader, request_mock):
-    request_mock.return_value = _response({"data": _row("x", T1, status="running")})
+async def test_investigation_id_must_be_a_plain_identifier(reader, request_mock):
+    with pytest.raises(RootlyValidationError, match="Invalid investigation_id"):
+        await reader(_poll(None, investigation_id="a/b"))
 
-    await reader(_poll(None, investigation_id="../../users/me?page[size]=1"))
-
-    path = request_mock.await_args.args[1]
-    assert path.startswith("/v1/ai/investigations/")
-    assert "/../" not in path and "?" not in path
+    request_mock.assert_not_awaited()
 
 
 async def test_a_hosted_auth_error_is_forbidden(reader, request_mock):

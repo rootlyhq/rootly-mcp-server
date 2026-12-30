@@ -7,13 +7,13 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import quote
 
 from fastmcp_events.extension import Event, EventBatch, EventPoll
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel
 
 from ..exceptions import RootlyAuthenticationError
+from ..validators import path_segment
 
 INVALID_PARAMS = -32602
 NOT_FOUND = -32023
@@ -171,7 +171,10 @@ def build_investigation_reader(
     async def fetch(arguments: dict[str, Any], page: int) -> Any:
         investigation_id = arguments.get("investigation_id")
         if investigation_id:
-            path, params = f"/v1/ai/investigations/{quote(str(investigation_id), safe='')}", None
+            path, params = (
+                f"/v1/ai/investigations/{path_segment(investigation_id, 'investigation_id')}",
+                None,
+            )
         else:
             path = "/v1/ai/investigations"
             params = {

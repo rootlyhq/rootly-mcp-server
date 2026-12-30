@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import unquote
 
 import certifi
 import httpx2
@@ -22,10 +23,12 @@ import httpx2
 from .auth_logging import auth_rejection, exception_details, log_auth_rejection
 from .exceptions import RootlyValidationError
 from .security import mask_sensitive_data
+from .server_defaults import SECURITY_EXCLUDED_PATHS
 from .utils import (
     OAUTH_PROTECTED_RESOURCE_PATH,
     _fingerprint_auth_header,
     _sanitize_log_excerpt,
+    _sanitize_log_line,
     auth_header_state,
     resolve_mcp_server_url,
 )
@@ -37,6 +40,16 @@ logger = logging.getLogger(__name__)
 # Without this check the literal `{id}` gets URL-encoded to `%7Bid%7D` and the
 # Rootly API returns a misleading 404 instead of a clear param-missing error.
 _UNFILLED_PATH_PARAM_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}|%7B[A-Za-z_][A-Za-z0-9_]*%7D")
+
+# SECURITY_EXCLUDED_PATHS as one pattern, with or without the /v1 prefix.
+_SECURITY_EXCLUDED_RE = re.compile(
+    "(?:/v1)?(?:"
+    + "|".join(re.sub(r"\{[^}]+\}", "[^/]+", path) for path in SECURITY_EXCLUDED_PATHS)
+    + ")"
+)
+
+# Bearer token syntax (RFC 6750, section 2.1).
+_BEARER_TOKEN_RE = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 
 # ContextVar to hold the auth token for the current hosted HTTP session/request.
 # Set by AuthCaptureMiddleware on MCP transport paths (/mcp, /mcp-codemode),
@@ -282,6 +295,27 @@ def _infer_mcp_mode_from_path(
     return ""
 
 
+def _peer_address(scope: dict[str, Any]) -> str:
+    """The connecting peer's address, for requests with no proxy headers."""
+    client = scope.get("client")
+    return str(client[0]) if client else ""
+
+
+async def _send_too_many_requests(send: Any, retry_after: int) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 429,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"retry-after", str(retry_after).encode()),
+            ],
+        }
+    )
+    body = {"error": "rate_limited", "message": "Too many requests. Retry later."}
+    await send({"type": "http.response.body", "body": json.dumps(body).encode()})
+
+
 class AuthCaptureMiddleware:
     """ASGI middleware that captures the Authorization header into a ContextVar.
 
@@ -294,6 +328,12 @@ class AuthCaptureMiddleware:
     _POSITIVE_CACHE_TTL = 300
     _NEGATIVE_CACHE_TTL = 60
     _MAX_CACHE_SIZE = 10_000
+    # Refused tokens one client address may present per window before further
+    # unknown tokens from it are answered without asking the Rootly API. Well
+    # above what a shared egress address produces in normal use.
+    _MAX_REFUSALS_PER_CLIENT = 300
+    _REFUSAL_WINDOW_SECS = 60
+    _MAX_TOKEN_CHARS = 8192
 
     def __init__(self, app):
         self.app = app
@@ -304,47 +344,56 @@ class AuthCaptureMiddleware:
             self._code_mode_path,
         }
         self._base_url = os.getenv("ROOTLY_BASE_URL", "https://api.rootly.com")
-        # Maps token_hash -> (timestamp, authenticated user or None if invalid)
-        self._token_cache: dict[str, tuple[float, dict[str, str] | None]] = {}
+        # Maps token_hash -> (timestamp, authenticated user), oldest first.
+        self._token_cache: dict[str, tuple[float, dict[str, str]]] = {}
+        # Maps the hash of a refused token -> timestamp, oldest first. Kept apart
+        # so refused tokens never take room from authenticated callers.
+        self._refused_cache: dict[str, float] = {}
+        # Refusals per client address in the current window.
+        self._refusals: dict[str, int] = {}
+        self._refusal_window_start = 0.0
         # In-flight probes keyed by token_hash to prevent cache stampede
         self._inflight: dict[
             str, asyncio.Future[tuple[dict[str, str] | None, dict[str, Any] | None]]
         ] = {}
 
-    async def _validate_token_upstream(self, auth_header: str) -> dict[str, str] | None:
+    async def _validate_token_upstream(
+        self, auth_header: str, client_ip: str = ""
+    ) -> dict[str, str] | None:
         """Probe the Rootly API to verify the Bearer token and extract user identity.
 
         On rejection, the reason is left in ``auth_rejection``. Only a token the
         Rootly API actually refused is cached as invalid; a probe that crashed or
         got a server error is retried on the next request.
         """
-        authenticated_user, rejection = await self._check_token(auth_header)
+        authenticated_user, rejection = await self._check_token(auth_header, client_ip)
         auth_rejection.set(rejection)
         return authenticated_user
 
     async def _check_token(
-        self, auth_header: str
+        self, auth_header: str, client_ip: str = ""
     ) -> tuple[dict[str, str] | None, dict[str, Any] | None]:
         """Resolve a token to its user, or to None and the reason it was rejected."""
+        token = auth_header.strip().partition(" ")[2].strip()
+        if len(token) > self._MAX_TOKEN_CHARS or not _BEARER_TOKEN_RE.fullmatch(token):
+            return None, {"reason": "malformed_token"}
+
         token_hash = hashlib.sha256(auth_header.encode()).hexdigest()
         now = time.monotonic()
 
         cached = self._token_cache.get(token_hash)
-        if cached is not None:
-            cached_at, authenticated_user = cached
-            ttl = (
-                self._POSITIVE_CACHE_TTL
-                if authenticated_user is not None
-                else self._NEGATIVE_CACHE_TTL
-            )
-            if (now - cached_at) < ttl:
-                if authenticated_user is None:
-                    return None, {"reason": "negative_cache"}
-                return dict(authenticated_user), None
+        if cached is not None and (now - cached[0]) < self._POSITIVE_CACHE_TTL:
+            return dict(cached[1]), None
+        refused_at = self._refused_cache.get(token_hash)
+        if refused_at is not None and (now - refused_at) < self._NEGATIVE_CACHE_TTL:
+            return None, {"reason": "negative_cache"}
 
         existing = self._inflight.get(token_hash)
         if existing is not None:
             return await existing
+
+        if self._refusal_limit_reached(client_ip, now):
+            return None, {"reason": "rate_limited"}
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[tuple[dict[str, str] | None, dict[str, Any] | None]] = (
@@ -355,10 +404,14 @@ class AuthCaptureMiddleware:
         try:
             result = await self._probe_upstream(auth_header)
             authenticated_user, rejection = result
-            refused = rejection is not None and rejection["reason"] == "upstream_rejected"
-            if authenticated_user is not None or refused:
-                self._token_cache[token_hash] = (time.monotonic(), authenticated_user)
-                self._evict_cache(time.monotonic())
+            now = time.monotonic()
+            if authenticated_user is not None:
+                self._refused_cache.pop(token_hash, None)
+                self._store(self._token_cache, token_hash, (now, authenticated_user))
+            elif rejection is not None and rejection["reason"] == "upstream_rejected":
+                self._token_cache.pop(token_hash, None)
+                self._store(self._refused_cache, token_hash, now)
+                self._count_refusal(client_ip)
         except Exception as exc:
             result = (None, exception_details("validation_exception", exc))
         finally:
@@ -390,23 +443,24 @@ class AuthCaptureMiddleware:
         except Exception as exc:
             return None, exception_details("probe_exception", exc)
 
-    def _evict_cache(self, now: float) -> None:
-        """Remove expired entries then enforce hard size cap."""
-        if len(self._token_cache) <= self._MAX_CACHE_SIZE:
-            return
-        self._token_cache = {
-            k: (ts, authenticated_user)
-            for k, (ts, authenticated_user) in self._token_cache.items()
-            if (now - ts)
-            < (
-                self._POSITIVE_CACHE_TTL
-                if authenticated_user is not None
-                else self._NEGATIVE_CACHE_TTL
-            )
-        }
-        if len(self._token_cache) > self._MAX_CACHE_SIZE:
-            sorted_entries = sorted(self._token_cache.items(), key=lambda x: x[1][0])
-            self._token_cache = dict(sorted_entries[-self._MAX_CACHE_SIZE :])
+    def _store(self, cache: dict[str, Any], key: str, value: Any) -> None:
+        """Insert as the newest entry, dropping the oldest one when full."""
+        cache.pop(key, None)
+        if len(cache) >= self._MAX_CACHE_SIZE:
+            del cache[next(iter(cache))]
+        cache[key] = value
+
+    def _refusal_limit_reached(self, client_ip: str, now: float) -> bool:
+        """Whether this address used up its refused tokens for the current window."""
+        if now - self._refusal_window_start >= self._REFUSAL_WINDOW_SECS:
+            self._refusals.clear()
+            self._refusal_window_start = now
+        return self._refusals.get(client_ip, 0) >= self._MAX_REFUSALS_PER_CLIENT
+
+    def _count_refusal(self, client_ip: str) -> None:
+        # With no known address, callers cannot be told apart, so none is limited.
+        if client_ip:
+            self._store(self._refusals, client_ip, self._refusals.get(client_ip, 0) + 1)
 
     async def __call__(self, scope, receive, send):
         path = _normalize_path(str(scope.get("path", "")))
@@ -480,9 +534,12 @@ class AuthCaptureMiddleware:
             # transport paths before FastMCP processes the protocol message.
             auth_state = auth_header_state(auth)
             authenticated_user = (
-                await self._validate_token_upstream(auth) if auth_state == "bearer" else None
+                await self._validate_token_upstream(auth, client_ip or _peer_address(scope))
+                if auth_state == "bearer"
+                else None
             )
             if auth_state != "bearer" or not authenticated_user:
+                rejection = auth_rejection.get() if auth_state == "bearer" else None
                 log_auth_rejection(
                     auth_header=auth,
                     auth_state=auth_state,
@@ -491,8 +548,11 @@ class AuthCaptureMiddleware:
                     mcp_mode=mcp_mode,
                     client_ip=client_ip,
                     request_id=request_id,
-                    rejection=auth_rejection.get() if auth_state == "bearer" else None,
+                    rejection=rejection,
                 )
+                if rejection is not None and rejection.get("reason") == "rate_limited":
+                    await _send_too_many_requests(send, self._REFUSAL_WINDOW_SECS)
+                    return
                 await send(
                     {
                         "type": "http.response.start",
@@ -1176,9 +1236,19 @@ class AuthenticatedHTTPXClient:
                 "(readonly=true / X-MCP-Readonly). Remove it and reconnect to make changes."
             )
 
+    @classmethod
+    def _check_path_is_exposable(cls, url: Any) -> None:
+        """Refuse curated-tool requests to paths this server does not expose."""
+        raw_path = re.split(r"[?#]", str(url), maxsplit=1)[0]
+        segments = unquote(raw_path).replace("\\", "/").split("/")
+        path = cls._path_for_url(str(url)).rstrip("/")
+        if "." in segments or ".." in segments or _SECURITY_EXCLUDED_RE.fullmatch(path):
+            raise RootlyValidationError("This API path is not available through this server.")
+
     async def request(self, method: str, url: str, **kwargs):
         """Override request to transform parameters and ensure correct headers."""
         self._refuse_writes_when_readonly(method)
+        self._check_path_is_exposable(url)
         self._check_for_unfilled_path_params(method, url)
         # Transform query parameters
         if "params" in kwargs:
@@ -1240,8 +1310,8 @@ class AuthenticatedHTTPXClient:
         if response.is_error:
             _record_upstream_response_context(method, response)
             log_message = (
-                f"HTTP {response.status_code} error for {method} {url}: "
-                f"{response.text[:500] if response.text else 'No response body'}"
+                f"HTTP {response.status_code} error for {method} {_sanitize_log_line(url)}: "
+                f"{_sanitize_log_line(response.text, max_length=500) or 'No response body'}"
             )
             if response.status_code >= 500:
                 logger.error(log_message)

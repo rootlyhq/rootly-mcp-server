@@ -102,7 +102,7 @@ async def test_replayed_http_sessions_group_outer_and_inner_events(monkeypatch):
             captured.append(kept["properties"])
         return kept
 
-    async def authenticated_user(self, auth_header):
+    async def authenticated_user(self, auth_header, client_ip=""):
         return {"id": "4242"}
 
     posthog.before_send = record

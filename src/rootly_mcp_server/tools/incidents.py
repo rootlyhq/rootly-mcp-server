@@ -11,7 +11,9 @@ from typing import Annotated, Any, Literal, cast, get_args
 from mcp.types import ToolAnnotations
 from pydantic import AliasChoices, Field
 
+from ..exceptions import RootlyValidationError
 from ..smart_utils import SolutionExtractor, TextSimilarityAnalyzer
+from ..validators import path_segment
 
 logger = logging.getLogger(__name__)
 
@@ -484,17 +486,11 @@ def _normalize_incident_reference(reference: str) -> tuple[str, str | int]:
     sequential_match = INCIDENT_SEQUENTIAL_REF_RE.match(normalized)
     if sequential_match:
         return ("sequential", int(sequential_match.group(1)))
-    # A "direct" reference is interpolated into the request path
-    # (/v1/incidents/{ref}), so reject anything that could redirect the target
-    # (path traversal, extra segments, query/whitespace injection).
-    if (
-        "/" in normalized
-        or "\\" in normalized
-        or ".." in normalized
-        or any(char.isspace() for char in normalized)
-    ):
-        raise ValueError(f"Invalid incident reference: {reference!r}")
-    return ("direct", normalized)
+    # A "direct" reference is interpolated into the request path.
+    try:
+        return ("direct", path_segment(normalized, "incident reference"))
+    except RootlyValidationError:
+        raise ValueError(f"Invalid incident reference: {reference!r}") from None
 
 
 # list_incident_roles() without an incident: role definitions are a short
@@ -1343,7 +1339,7 @@ def register_incident_tools(
                 return summary
 
             document_response = await make_authenticated_request(
-                "GET", f"/v1/post_mortems/{retrospective_id}"
+                "GET", f"/v1/post_mortems/{path_segment(retrospective_id)}"
             )
             document_response.raise_for_status()
             document = document_response.json().get("data") or {}
@@ -1836,7 +1832,7 @@ def register_incident_tools(
             try:
                 detail = await make_authenticated_request(
                     "GET",
-                    f"/v1/meeting_recordings/{recording_id}",
+                    f"/v1/meeting_recordings/{path_segment(recording_id)}",
                     params={"include": "transcript"},
                 )
                 detail.raise_for_status()
@@ -2147,10 +2143,9 @@ def register_incident_tools(
                 if "severity_id" in attributes:
                     # Rootly silently maps unknown IDs to null. Validate before
                     # any write so a typo cannot clear the existing severity.
-                    from urllib.parse import quote
-
                     severity_response = await make_authenticated_request(
-                        "GET", f"/v1/severities/{quote(attributes['severity_id'], safe='')}"
+                        "GET",
+                        f"/v1/severities/{path_segment(attributes['severity_id'], 'severity_id')}",
                     )
                     if severity_response.status_code == 404:
                         raise ValueError(
