@@ -385,6 +385,13 @@ _OPERATION_DESCRIPTIONS: dict[str, str] = {
         "Replacing rules may assign new ids, so historical alerts may match no "
         "current rule; report that the historical route could not be verified."
     ),
+    "list_alert_events_feed": (
+        "List alert events across every alert the caller can see: pages, "
+        "acknowledgements, escalations, notifications and status changes. Without "
+        "`filter_created_at_*` or `page_after`, it returns the last 24 hours, newest "
+        "first. Pass `filter_created_at_gte` for an older window, and `page_after` "
+        "with `meta.next_cursor` for the next page; this feed has no page numbers."
+    ),
     "get_alert_route": (
         "Get one alert route by its route id. A rule id from an alert's "
         "`data.attributes.data.routing_rules[].id` is not a route id; to go from "

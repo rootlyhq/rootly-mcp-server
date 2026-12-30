@@ -25,6 +25,7 @@ class TestServerDefaultsModule:
         assert "/incident_form_field_selections/{id}" in DEFAULT_ALLOWED_PATHS
         assert "/alerts/{alert_id}/events" in DEFAULT_ALLOWED_PATHS
         assert "/alert_events/{id}" in DEFAULT_ALLOWED_PATHS
+        assert "/alert_events" in DEFAULT_ALLOWED_PATHS
         assert "/action_items" in DEFAULT_ALLOWED_PATHS
         assert "/action_items/{id}" in DEFAULT_ALLOWED_PATHS
         assert "/workflows/{workflow_id}/workflow_runs" in DEFAULT_ALLOWED_PATHS
