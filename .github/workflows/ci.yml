@@ -16,11 +16,13 @@ concurrency:
 jobs:
   quality:
     name: Quality (Python 3.13)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -28,6 +30,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        with:
+          enable-cache: true
 
       - name: Check lockfile is up to date
         # uv sync re-resolves silently, so a dependency bump that edits
@@ -56,7 +60,7 @@ jobs:
 
   test:
     name: Test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     strategy:
       matrix:
         python-version: ["3.12", "3.13", "3.14", "3.15"]
@@ -65,6 +69,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+        with:
+          persist-credentials: false
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -72,12 +78,14 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev
 
       - name: Run unit tests
-        run: uv run pytest tests/unit/ --cov=src/rootly_mcp_server --cov-report=xml
+        run: uv run pytest tests/unit/ -n auto --cov=src/rootly_mcp_server --cov-report=xml
 
       - name: Run local integration tests
         if: matrix.python-version == '3.13'
@@ -95,7 +103,7 @@ jobs:
 
   container-tests:
     name: Container Tests
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     needs: test
     if: ${{ github.repository == 'rootlyhq/rootly-mcp-server' }}
     env:
@@ -106,6 +114,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -113,6 +123,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev
@@ -173,11 +185,13 @@ jobs:
 
   landing-page:
     name: Landing page HTML
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -185,6 +199,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev
@@ -196,11 +212,13 @@ jobs:
 
   security:
     name: Security Scan
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -208,6 +226,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        with:
+          enable-cache: true
 
       - name: Install security tools
         run: uv pip install --system bandit pip-audit
@@ -221,12 +241,14 @@ jobs:
 
   build:
     name: Build Package
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     needs: [quality, test, security]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -234,6 +256,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        with:
+          enable-cache: true
 
       - name: Build package
         run: uv build

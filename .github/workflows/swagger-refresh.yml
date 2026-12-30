@@ -24,7 +24,7 @@ env:
 jobs:
   refresh:
     name: Refresh bundled swagger
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     if: ${{ github.repository == 'rootlyhq/rootly-mcp-server' }}
     timeout-minutes: 20
     permissions:
