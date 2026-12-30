@@ -158,26 +158,34 @@ def _read_page(
     return rows, len(resources), reaches_back
 
 
+def _seen_key(row: dict[str, Any]) -> str:
+    """Dedup key: ``id:status`` so a status change re-fires but a title edit does not."""
+    return f"{row['id']}:{row.get('status', '')}"
+
+
 def _initial_cursor(response: Any, rows: list[tuple[datetime, dict[str, Any]]]) -> str:
     start = _server_now(response)
     newest = max((at for at, _row in rows), default=None)
     if newest is not None and newest > start:
         start = newest
     return _encode_cursor(
-        start, [row["id"] for at, row in rows if at == start], _server_now(response)
+        start, [_seen_key(row) for at, row in rows if at == start], _server_now(response)
     )
 
 
 def _event(updated_at: datetime, row: dict[str, Any]) -> Event:
     event_type = _infer_event_type(row)
-    severity = row.get("severity") or {}
+    severity_obj = row.get("severity") or {}
+    severity_attrs = (
+        severity_obj.get("data", {}).get("attributes", {}) if isinstance(severity_obj, dict) else {}
+    )
     payload = IncidentEvent(
         event_type=event_type,
         incident_id=row["id"],
         title=row.get("title"),
         status=row.get("status", "unknown"),
-        severity=severity.get("name") if isinstance(severity, dict) else None,
-        severity_color=severity.get("color") if isinstance(severity, dict) else None,
+        severity=severity_attrs.get("name") if severity_attrs else None,
+        severity_color=severity_attrs.get("color") if severity_attrs else None,
         slug=row.get("slug"),
         url=row.get("url"),
         started_at=row.get("started_at"),
@@ -269,15 +277,16 @@ def build_incident_reader(
 
         collected: dict[str, tuple[datetime, dict[str, Any]]] = {}
         for at, row in rows:
-            if at <= cutoff and (at > since or (at == since and row["id"] not in seen)):
-                collected.setdefault(row["id"], (at, row))
+            key = _seen_key(row)
+            if at <= cutoff and (at > since or (at == since and key not in seen)):
+                collected.setdefault(key, (at, row))
 
         fresh = sorted(collected.values(), key=lambda item: (item[0], item[1]["id"]))
         if not fresh:
             return EventBatch(cursor=_encode_cursor(since, list(seen), cutoff), truncated=more)
 
         newest = fresh[-1][0]
-        seen_at_newest = {row["id"] for at, row in fresh if at == newest}
+        seen_at_newest = {_seen_key(row) for at, row in fresh if at == newest}
         if newest == since:
             seen_at_newest |= seen
         return EventBatch(

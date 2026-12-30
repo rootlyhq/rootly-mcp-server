@@ -36,8 +36,8 @@ class PulseEvent(BaseModel):
     summary: str | None = None
     source: str | None = None
     external_url: str | None = None
-    labels: list[str] | None = None
-    refs: list[str] | None = None
+    labels: list[dict[str, str]] | None = None
+    refs: list[dict[str, str]] | None = None
     created_at: str | None = None
 
     def for_subscription(

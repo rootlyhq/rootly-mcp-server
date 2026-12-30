@@ -173,7 +173,6 @@ def build_action_item_reader(
         params: dict[str, Any] = {
             "page[size]": PAGE_SIZE,
             "page[number]": page,
-            "sort": "-updated_at",
         }
         if arguments.get("status"):
             params["filter[status]"] = arguments["status"]

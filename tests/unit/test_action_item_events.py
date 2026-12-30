@@ -263,12 +263,12 @@ async def test_for_subscription_filters_by_kind():
 # --- Request shape ---
 
 
-async def test_requests_page_size_and_sort(reader, request_mock):
+async def test_requests_page_size(reader, request_mock):
     await reader(_poll(None))
 
     params = request_mock.await_args.kwargs["params"]
     assert params["page[size]"] == 50
-    assert params["sort"] == "-updated_at"
+    assert "sort" not in params
 
 
 # --- Auth errors ---

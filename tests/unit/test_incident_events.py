@@ -60,7 +60,13 @@ def _row(incident_id: str, updated_at: str | None = T1, **attributes: Any) -> di
         "attributes": {
             "title": f"Incident {incident_id}",
             "status": "resolved",
-            "severity": {"name": "sev1", "color": "#FF0000"},
+            "severity": {
+                "data": {
+                    "id": "sev-1",
+                    "type": "severities",
+                    "attributes": {"name": "sev1", "color": "#FF0000"},
+                }
+            },
             "slug": incident_id,
             "url": f"https://rootly.test/{incident_id}",
             "created_at": "2026-12-16T18:00:00Z",
@@ -265,7 +271,17 @@ async def test_payload_has_only_model_fields(reader, request_mock):
 async def test_severity_is_extracted_from_nested_object(reader, request_mock):
     cursor = await _bootstrap(reader)
     request_mock.return_value = _listing(
-        _row("inc-1", T1, severity={"name": "critical", "color": "#FF0000"})
+        _row(
+            "inc-1",
+            T1,
+            severity={
+                "data": {
+                    "id": "sev-2",
+                    "type": "severities",
+                    "attributes": {"name": "critical", "color": "#FF0000"},
+                }
+            },
+        )
     )
 
     batch = await reader(_poll(cursor))

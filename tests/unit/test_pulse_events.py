@@ -65,8 +65,8 @@ def _row(
             "summary": f"Deploy {pulse_id}",
             "source": "github",
             "external_url": f"https://github.com/example/{pulse_id}",
-            "labels": ["production"],
-            "refs": ["abc123"],
+            "labels": [{"key": "env", "value": "production"}],
+            "refs": [{"key": "sha", "value": "abc123"}],
             "created_at": created_at,
             **attributes,
         },
@@ -183,14 +183,14 @@ async def test_event_id_uses_created_at(reader, request_mock):
 
 async def test_labels_and_refs_are_included(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("p-1", T1, labels=["staging", "canary"], refs=["sha1", "sha2"])
-    )
+    labels = [{"key": "env", "value": "staging"}, {"key": "env", "value": "canary"}]
+    refs = [{"key": "sha", "value": "sha1"}, {"key": "sha", "value": "sha2"}]
+    request_mock.return_value = _listing(_row("p-1", T1, labels=labels, refs=refs))
 
     event = (await reader(_poll(cursor))).events[0]
 
-    assert event.data["labels"] == ["staging", "canary"]
-    assert event.data["refs"] == ["sha1", "sha2"]
+    assert event.data["labels"] == labels
+    assert event.data["refs"] == refs
 
 
 # --- Subscription filtering ---
