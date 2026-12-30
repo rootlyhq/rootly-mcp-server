@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Run ruff format and check on staged Python files before committing.
+set -e
+
+STAGED_PY=$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+if [ -z "$STAGED_PY" ]; then
+    exit 0
+fi
+
+if command -v .venv/bin/ruff &>/dev/null; then
+    RUFF=".venv/bin/ruff"
+elif command -v ruff &>/dev/null; then
+    RUFF="ruff"
+else
+    echo "Warning: ruff not found, skipping format check"
+    exit 0
+fi
+
+echo "$STAGED_PY" | xargs "$RUFF" format
+echo "$STAGED_PY" | xargs "$RUFF" check --fix
+echo "$STAGED_PY" | xargs git add
