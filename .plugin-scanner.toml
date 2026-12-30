@@ -6,6 +6,7 @@ ignore_paths = [
   "Makefile",
   ".github/workflows/ci.yml",
   "src/rootly_mcp_server/__main__.py",
+  "src/rootly_mcp_server/landing_page.py",
   "src/rootly_mcp_server/server_defaults.py",
   "tests/conftest.py",
   "tests/integration/remote/test_essential.py",
