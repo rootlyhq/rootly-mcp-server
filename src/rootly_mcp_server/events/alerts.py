@@ -184,11 +184,10 @@ def build_alert_reader(
     async def fetch(arguments: dict[str, Any], page: int) -> Any:
         alert_id = arguments.get("alert_id")
         if alert_id:
-            path = f"/v1/alerts/{quote(str(alert_id), safe='')}"
-            params = None
+            path, params = f"/v1/alerts/{quote(str(alert_id), safe='')}", None
         else:
             path = "/v1/alerts"
-            params: dict[str, Any] = {
+            params = {
                 "page[size]": PAGE_SIZE,
                 "page[number]": page,
             }

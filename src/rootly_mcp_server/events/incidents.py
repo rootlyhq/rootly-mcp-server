@@ -202,11 +202,10 @@ def build_incident_reader(
     async def fetch(arguments: dict[str, Any], page: int) -> Any:
         incident_id = arguments.get("incident_id")
         if incident_id:
-            path = f"/v1/incidents/{quote(str(incident_id), safe='')}"
-            params = None
+            path, params = f"/v1/incidents/{quote(str(incident_id), safe='')}", None
         else:
             path = "/v1/incidents"
-            params: dict[str, Any] = {
+            params = {
                 "page[size]": PAGE_SIZE,
                 "page[number]": page,
                 "sort": "-updated_at",
