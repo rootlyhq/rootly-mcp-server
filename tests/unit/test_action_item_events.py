@@ -163,9 +163,7 @@ async def test_items_at_same_second_not_dropped(reader, request_mock):
 
 async def test_new_item_created_after_cursor_is_action_item_created(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("ai-new", T1, created_at="2026-12-16T18:05:00Z")
-    )
+    request_mock.return_value = _listing(_row("ai-new", T1, created_at="2026-12-16T18:05:00Z"))
 
     batch = await reader(_poll(cursor))
 
@@ -174,9 +172,7 @@ async def test_new_item_created_after_cursor_is_action_item_created(reader, requ
 
 async def test_updated_item_is_action_item_updated(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("ai-old", T1, created_at="2026-12-16T17:00:00Z")
-    )
+    request_mock.return_value = _listing(_row("ai-old", T1, created_at="2026-12-16T17:00:00Z"))
 
     batch = await reader(_poll(cursor))
 
@@ -188,9 +184,7 @@ async def test_updated_item_is_action_item_updated(reader, request_mock):
 
 async def test_payload_has_only_model_fields(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("ai-1", T1, extra_field="should not appear")
-    )
+    request_mock.return_value = _listing(_row("ai-1", T1, extra_field="should not appear"))
 
     batch = await reader(_poll(cursor))
 
@@ -200,9 +194,7 @@ async def test_payload_has_only_model_fields(reader, request_mock):
 
 async def test_event_id_and_timestamp_are_stable(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("ai-1", T1, created_at="2026-12-16T17:00:00Z")
-    )
+    request_mock.return_value = _listing(_row("ai-1", T1, created_at="2026-12-16T17:00:00Z"))
 
     event = (await reader(_poll(cursor))).events[0]
 

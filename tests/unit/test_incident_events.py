@@ -208,17 +208,13 @@ async def test_unknown_status_falls_back_to_incident_updated(reader, request_moc
 
 
 async def test_for_subscription_filters_by_incident_id():
-    event = IncidentEvent(
-        event_type="incident.resolved", incident_id="inc-1", status="resolved"
-    )
+    event = IncidentEvent(event_type="incident.resolved", incident_id="inc-1", status="resolved")
     assert event.for_subscription(incident_id="inc-1") is event
     assert event.for_subscription(incident_id="inc-2") is None
 
 
 async def test_for_subscription_filters_by_event_type():
-    event = IncidentEvent(
-        event_type="incident.resolved", incident_id="inc-1", status="resolved"
-    )
+    event = IncidentEvent(event_type="incident.resolved", incident_id="inc-1", status="resolved")
     assert event.for_subscription(event_type="incident.resolved") is event
     assert event.for_subscription(event_type="incident.mitigated") is None
 
@@ -235,9 +231,7 @@ async def test_for_subscription_filters_by_severity():
 
 
 async def test_for_subscription_no_filters_matches_all():
-    event = IncidentEvent(
-        event_type="incident.resolved", incident_id="inc-1", status="resolved"
-    )
+    event = IncidentEvent(event_type="incident.resolved", incident_id="inc-1", status="resolved")
     assert event.for_subscription() is event
 
 
@@ -260,9 +254,7 @@ async def test_incidents_updated_in_same_second_are_not_dropped(reader, request_
 
 async def test_payload_has_only_model_fields(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("inc-1", T1, extra_secret="should_not_appear")
-    )
+    request_mock.return_value = _listing(_row("inc-1", T1, extra_secret="should_not_appear"))
 
     batch = await reader(_poll(cursor))
 
@@ -336,13 +328,9 @@ async def test_service_id_filter_is_passed_to_api(reader, request_mock):
 
 
 async def test_incident_id_reads_that_incident_only(reader, request_mock):
-    request_mock.return_value = _response(
-        {"data": _row("inc-1", T1, status="started")}
-    )
+    request_mock.return_value = _response({"data": _row("inc-1", T1, status="started")})
     cursor = await _bootstrap(reader, incident_id="inc-1")
-    request_mock.return_value = _response(
-        {"data": _row("inc-1", T2, status="resolved")}
-    )
+    request_mock.return_value = _response({"data": _row("inc-1", T2, status="resolved")})
 
     batch = await reader(_poll(cursor, incident_id="inc-1"))
 
@@ -351,9 +339,7 @@ async def test_incident_id_reads_that_incident_only(reader, request_mock):
 
 
 async def test_incident_id_is_quoted_in_the_path(reader, request_mock):
-    request_mock.return_value = _response(
-        {"data": _row("x", T1, status="started")}
-    )
+    request_mock.return_value = _response({"data": _row("x", T1, status="started")})
 
     await reader(_poll(None, incident_id="../../users/me?page[size]=1"))
 
@@ -453,10 +439,7 @@ async def test_paging_stops_at_cap_and_flags_truncation(reader, request_mock):
 async def test_hitting_page_cap_with_nothing_new_is_flagged_truncated(reader, request_mock):
     cursor = await _bootstrap(reader)
     request_mock.side_effect = lambda *a, **kw: _listing(
-        *[
-            _row(f"s-{kw['params']['page[number]']}-{i}", "2026-12-16T17:50:00Z")
-            for i in range(50)
-        ]
+        *[_row(f"s-{kw['params']['page[number]']}-{i}", "2026-12-16T17:50:00Z") for i in range(50)]
     )
 
     batch = await reader(_poll(cursor))
@@ -543,8 +526,7 @@ async def test_idle_poll_reads_one_page_once_rows_are_older_than_lookback(reader
 async def test_paging_continues_while_page_holds_rows_inside_lookback(reader, request_mock):
     cursor = await _bootstrap(reader)
     recent_but_stale = [
-        _row(f"s-{i}", "2026-12-16T17:00:00Z", created_at="2026-12-16T17:30:00Z")
-        for i in range(50)
+        _row(f"s-{i}", "2026-12-16T17:00:00Z", created_at="2026-12-16T17:30:00Z") for i in range(50)
     ]
     request_mock.side_effect = [_listing(*recent_but_stale), _listing(_row("late", T1))]
 
@@ -612,9 +594,7 @@ async def test_incident_without_updated_at_is_skipped_not_fatal(reader, request_
 
 
 async def test_cursor_comes_from_server_clock(reader, request_mock):
-    request_mock.return_value = _response(
-        {"data": []}, date="Wed, 16 Dec 2026 18:07:00 GMT"
-    )
+    request_mock.return_value = _response({"data": []}, date="Wed, 16 Dec 2026 18:07:00 GMT")
     cursor = await _bootstrap(reader)
     request_mock.return_value = _listing(_row("before", T1), _row("after", T2))
 

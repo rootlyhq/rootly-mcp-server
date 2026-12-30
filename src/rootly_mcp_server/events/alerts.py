@@ -271,9 +271,7 @@ def build_alert_reader(
     return read
 
 
-def register_alert_events(
-    extension: Any, make_authenticated_request: Request
-) -> None:
+def register_alert_events(extension: Any, make_authenticated_request: Request) -> None:
     """Register ``alert.updated`` on a shared ``EventsExtension``."""
     extension.event("alert.updated")(AlertEvent)
     extension.reader(AlertEvent)(build_alert_reader(make_authenticated_request))

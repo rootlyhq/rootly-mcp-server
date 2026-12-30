@@ -30,13 +30,15 @@ async def test_events_are_off_by_default(mock_environment_token, monkeypatch):
         await _event_types(server)
 
 
-EXPECTED_EVENT_NAMES = sorted([
-    "investigation.finished",
-    "incident.updated",
-    "alert.updated",
-    "action_item.updated",
-    "pulse.created",
-])
+EXPECTED_EVENT_NAMES = sorted(
+    [
+        "investigation.finished",
+        "incident.updated",
+        "alert.updated",
+        "action_item.updated",
+        "pulse.created",
+    ]
+)
 
 
 async def test_the_flag_exposes_all_events(mock_environment_token):

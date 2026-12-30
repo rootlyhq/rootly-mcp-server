@@ -153,9 +153,7 @@ async def test_events_are_oldest_first(reader, request_mock):
 
 async def test_new_alert_gets_created_event_type(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("new-alert", T1, created_at=T1)
-    )
+    request_mock.return_value = _listing(_row("new-alert", T1, created_at=T1))
 
     batch = await reader(_poll(cursor))
     assert batch.events[0].data["event_type"] == "alert.created"
@@ -164,9 +162,7 @@ async def test_new_alert_gets_created_event_type(reader, request_mock):
 async def test_updated_alert_gets_updated_event_type(reader, request_mock):
     cursor = await _bootstrap(reader)
     # created_at is before the cursor, so it's an update
-    request_mock.return_value = _listing(
-        _row("old-alert", T1, created_at="2026-12-16T17:00:00Z")
-    )
+    request_mock.return_value = _listing(_row("old-alert", T1, created_at="2026-12-16T17:00:00Z"))
 
     batch = await reader(_poll(cursor))
     assert batch.events[0].data["event_type"] == "alert.updated"
@@ -260,13 +256,13 @@ async def test_payload_has_expected_fields(reader, request_mock):
 
 async def test_event_id_and_timestamp_are_stable(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("alert-1", T1, created_at="2026-12-16T17:00:00Z")
-    )
+    request_mock.return_value = _listing(_row("alert-1", T1, created_at="2026-12-16T17:00:00Z"))
 
     event = (await reader(_poll(cursor))).events[0]
     assert event.event_id == f"alert-1:alert.updated:{T1}"
-    assert event.timestamp is not None and event.timestamp.isoformat().startswith("2026-12-16T18:05")
+    assert event.timestamp is not None and event.timestamp.isoformat().startswith(
+        "2026-12-16T18:05"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -294,13 +290,9 @@ async def test_source_filter_narrows_upstream_query(reader, request_mock):
 
 
 async def test_single_alert_id_reads_that_alert_only(reader, request_mock):
-    request_mock.return_value = _response(
-        {"data": _row("alert-1", T1, status="triggered")}
-    )
+    request_mock.return_value = _response({"data": _row("alert-1", T1, status="triggered")})
     cursor = await _bootstrap(reader, alert_id="alert-1")
-    request_mock.return_value = _response(
-        {"data": _row("alert-1", T2, status="resolved")}
-    )
+    request_mock.return_value = _response({"data": _row("alert-1", T2, status="resolved")})
 
     batch = await reader(_poll(cursor, alert_id="alert-1"))
     assert request_mock.await_args.args[:2] == ("GET", "/v1/alerts/alert-1")
@@ -337,6 +329,7 @@ async def test_unknown_alert_is_not_found(reader, request_mock):
 
 async def test_hosted_auth_error_is_forbidden(reader, request_mock):
     from rootly_mcp_server.exceptions import RootlyAuthenticationError
+
     request_mock.side_effect = RootlyAuthenticationError("Missing Authorization header")
     with pytest.raises(MCPError) as caught:
         await reader(_poll(None))
@@ -495,8 +488,7 @@ async def test_idle_poll_reads_one_page_once_alerts_are_older_than_lookback(read
 async def test_paging_continues_while_page_holds_alerts_inside_lookback(reader, request_mock):
     cursor = await _bootstrap(reader)
     recent_but_stale = [
-        _row(f"s-{i}", "2026-12-16T17:00:00Z", created_at="2026-12-16T17:30:00Z")
-        for i in range(50)
+        _row(f"s-{i}", "2026-12-16T17:00:00Z", created_at="2026-12-16T17:30:00Z") for i in range(50)
     ]
     request_mock.side_effect = [_listing(*recent_but_stale), _listing(_row("late", T1))]
 

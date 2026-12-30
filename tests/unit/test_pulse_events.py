@@ -161,9 +161,7 @@ async def test_pulses_at_same_second_not_dropped(reader, request_mock):
 
 async def test_payload_has_only_model_fields(reader, request_mock):
     cursor = await _bootstrap(reader)
-    request_mock.return_value = _listing(
-        _row("p-1", T1, extra_field="should not appear")
-    )
+    request_mock.return_value = _listing(_row("p-1", T1, extra_field="should not appear"))
 
     batch = await reader(_poll(cursor))
 

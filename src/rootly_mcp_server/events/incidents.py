@@ -290,9 +290,7 @@ def build_incident_reader(
     return read
 
 
-def register_incident_events(
-    extension: Any, make_authenticated_request: Request
-) -> None:
+def register_incident_events(extension: Any, make_authenticated_request: Request) -> None:
     """Register ``incident.updated`` on a shared ``EventsExtension``."""
     extension.event("incident.updated")(IncidentEvent)
     extension.reader(IncidentEvent)(build_incident_reader(make_authenticated_request))

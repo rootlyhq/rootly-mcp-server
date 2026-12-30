@@ -252,9 +252,7 @@ def build_action_item_reader(
     return read
 
 
-def register_action_item_events(
-    extension: Any, make_authenticated_request: Request
-) -> None:
+def register_action_item_events(extension: Any, make_authenticated_request: Request) -> None:
     """Register ``action_item.updated`` on a shared ``EventsExtension``."""
     extension.event("action_item.updated")(ActionItemEvent)
     extension.reader(ActionItemEvent)(build_action_item_reader(make_authenticated_request))

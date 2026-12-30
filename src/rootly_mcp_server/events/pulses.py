@@ -227,9 +227,7 @@ def build_pulse_reader(
     return read
 
 
-def register_pulse_events(
-    extension: Any, make_authenticated_request: Request
-) -> None:
+def register_pulse_events(extension: Any, make_authenticated_request: Request) -> None:
     """Register ``pulse.created`` on a shared ``EventsExtension``."""
     extension.event("pulse.created")(PulseEvent)
     extension.reader(PulseEvent)(build_pulse_reader(make_authenticated_request))

@@ -271,9 +271,7 @@ def build_investigation_reader(
     return read
 
 
-def register_investigation_events(
-    extension: Any, make_authenticated_request: Request
-) -> None:
+def register_investigation_events(extension: Any, make_authenticated_request: Request) -> None:
     """Register ``investigation.finished`` on a shared ``EventsExtension``."""
     extension.event(EVENT_NAME)(InvestigationFinished)
     extension.reader(InvestigationFinished)(build_investigation_reader(make_authenticated_request))
