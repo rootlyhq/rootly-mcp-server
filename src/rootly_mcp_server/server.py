@@ -31,27 +31,30 @@ SWAGGER_URL = "https://rootly-heroku.s3.amazonaws.com/swagger/v1/swagger.json"
 
 
 class AuthenticatedHTTPXClient:
-    """An HTTPX client wrapper that handles Rootly API authentication."""
-    
-    def __init__(self, base_url: str = "https://api.rootly.com", hosted: bool = False):
+    """An HTTPX client wrapper that handles Rootly API authentication and JSON-API wrapping."""
+
+    def __init__(self, base_url: str = "https://api.rootly.com", hosted: bool = False,
+                 jsonapi_routes: Optional[Dict[str, Dict[str, str]]] = None):
         self.base_url = base_url
         self.hosted = hosted
         self._api_token = None
-        
+        self._jsonapi_routes = jsonapi_routes or {}
+        self._path_matchers = self._build_path_matchers()
+
         if not self.hosted:
             self._api_token = self._get_api_token()
-        
+
         # Create the HTTPX client
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        headers = {"Content-Type": "application/vnd.api+json", "Accept": "application/json"}
         if self._api_token:
             headers["Authorization"] = f"Bearer {self._api_token}"
-            
+
         self.client = httpx.AsyncClient(
             base_url=base_url,
             headers=headers,
             timeout=30.0
         )
-    
+
     def _get_api_token(self) -> Optional[str]:
         """Get the API token from environment variables."""
         api_token = os.getenv("ROOTLY_API_TOKEN")
@@ -59,13 +62,39 @@ class AuthenticatedHTTPXClient:
             logger.warning("ROOTLY_API_TOKEN environment variable is not set")
             return None
         return api_token
-    
+
+    def _build_path_matchers(self) -> List[Tuple[Any, Dict[str, str]]]:
+        matchers = []
+        for path_template, methods in self._jsonapi_routes.items():
+            regex = re.sub(r'\{[^}]+\}', '[^/]+', path_template)
+            matchers.append((re.compile(f'^{regex}$'), methods))
+        return matchers
+
+    def _find_jsonapi_type(self, method: str, url: str) -> Optional[str]:
+        for pattern, methods in self._path_matchers:
+            if pattern.match(str(url)) and method.upper() in methods:
+                return methods[method.upper()]
+        return None
+
+    async def request(self, method: str, url: Any, **kwargs: Any) -> httpx.Response:
+        json_data = kwargs.get('json')
+        if json_data is not None and method.upper() in ("POST", "PUT", "PATCH"):
+            jsonapi_type = self._find_jsonapi_type(method, str(url))
+            if jsonapi_type:
+                kwargs['json'] = {
+                    "data": {
+                        "type": jsonapi_type,
+                        "attributes": json_data,
+                    }
+                }
+        return await self.client.request(method=method, url=url, **kwargs)
+
     async def __aenter__(self):
         return self.client
-    
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.client.aclose()
-    
+
     def __getattr__(self, name):
         # Delegate all other attributes to the underlying client
         return getattr(self.client, name)
@@ -147,17 +176,22 @@ def create_rootly_mcp_server(
     filtered_spec = _filter_openapi_spec(swagger_spec, allowed_paths_v1)
     logger.info(f"Filtered spec to {len(filtered_spec.get('paths', {}))} allowed paths")
 
+    # Flatten JSON-API schemas so LLMs see individual fields instead of nested data.attributes
+    jsonapi_routes = _flatten_jsonapi_schemas(filtered_spec)
+    logger.info(f"Flattened JSON-API schemas for {len(jsonapi_routes)} paths")
+
     # Determine the base URL
     if base_url is None:
         base_url = os.getenv("ROOTLY_BASE_URL", "https://api.rootly.com")
-    
+
     logger.info(f"Using Rootly API base URL: {base_url}")
 
-    # Create the authenticated HTTP client
+    # Create the authenticated HTTP client with JSON-API auto-wrapping
     try:
         http_client = AuthenticatedHTTPXClient(
             base_url=base_url,
-            hosted=hosted
+            hosted=hosted,
+            jsonapi_routes=jsonapi_routes,
         )
     except Exception as e:
         logger.warning(f"Failed to create authenticated client: {e}")
@@ -382,6 +416,85 @@ def _fetch_swagger_from_url(url: str = SWAGGER_URL) -> Dict[str, Any]:
     except json.JSONDecodeError as e:
         logger.error(f"Failed to parse Swagger spec: {e}")
         raise Exception(f"Failed to parse Swagger specification: {e}")
+
+
+def _flatten_jsonapi_schemas(spec: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
+    """
+    Flatten JSON-API request body schemas in-place so LLMs see individual
+    attribute fields (title, private, severity_id, ...) instead of a single
+    nested ``data`` object.
+
+    Rootly's API uses JSON-API format where request bodies are structured as::
+
+        {"data": {"type": "incidents", "attributes": {"title": "...", "private": true}}}
+
+    FastMCP exposes this as one opaque ``data`` parameter, burying fields like
+    ``private`` deep in the schema where LLMs miss them. This function rewrites
+    each such schema to promote ``data.attributes`` properties to the top level.
+
+    Returns a mapping of ``{path_template: {METHOD: jsonapi_type}}`` so the HTTP
+    client can reconstruct the JSON-API envelope before sending.
+    """
+    jsonapi_routes: Dict[str, Dict[str, str]] = {}
+    schemas = spec.get("components", {}).get("schemas", {})
+
+    for path, path_item in spec.get("paths", {}).items():
+        for method in ("post", "put", "patch"):
+            operation = path_item.get(method)
+            if not operation:
+                continue
+
+            content = (
+                operation
+                .get("requestBody", {})
+                .get("content", {})
+                .get("application/vnd.api+json")
+            )
+            if not content:
+                continue
+
+            ref = content.get("schema", {}).get("$ref", "")
+            if not ref:
+                continue
+
+            schema_name = ref.rsplit("/", 1)[-1]
+            resolved = schemas.get(schema_name, {})
+
+            data_props = (
+                resolved
+                .get("properties", {})
+                .get("data", {})
+                .get("properties", {})
+            )
+            if not data_props:
+                continue
+
+            type_enum = data_props.get("type", {}).get("enum", [])
+            attributes = data_props.get("attributes", {})
+            attr_props = attributes.get("properties", {})
+            if not attr_props:
+                continue
+
+            jsonapi_type = type_enum[0] if type_enum else schema_name
+
+            # Build a flat schema from the attributes
+            flat_schema: Dict[str, Any] = {
+                "type": "object",
+                "properties": dict(attr_props),
+            }
+            if "required" in attributes:
+                flat_schema["required"] = list(attributes["required"])
+
+            # Replace the $ref with the flat inline schema
+            content["schema"] = flat_schema
+
+            jsonapi_routes.setdefault(path, {})[method.upper()] = jsonapi_type
+
+    logger.info(
+        f"Flattened JSON-API schemas for endpoints: "
+        f"{[f'{m} {p}' for p, ms in jsonapi_routes.items() for m in ms]}"
+    )
+    return jsonapi_routes
 
 
 def _filter_openapi_spec(spec: Dict[str, Any], allowed_paths: List[str]) -> Dict[str, Any]:
