@@ -940,11 +940,14 @@ class AuthenticatedHTTPXClient:
         hosted: bool = False,
         parameter_mapping: dict[str, str] | None = None,
         transport: str = "stdio",
+        jsonapi_routes: dict[str, dict[str, dict[str, Any]]] | None = None,
     ):
         self._base_url = base_url
         self.hosted = hosted
         self._api_token = None
         self.parameter_mapping = parameter_mapping or {}
+        self._jsonapi_routes = jsonapi_routes or {}
+        self._jsonapi_matchers = self._build_jsonapi_matchers()
 
         if not self.hosted:
             self._api_token = self._get_api_token()
@@ -1004,6 +1007,42 @@ class AuthenticatedHTTPXClient:
             logger.warning("ROOTLY_API_TOKEN environment variable is not set")
             return None
         return api_token
+
+    def _build_jsonapi_matchers(
+        self,
+    ) -> list[tuple[re.Pattern[str], dict[str, dict[str, Any]]]]:
+        matchers = []
+        for path_template, methods in self._jsonapi_routes.items():
+            regex = re.sub(r"\{[^}]+\}", "[^/]+", path_template)
+            matchers.append((re.compile(f"^{regex}$"), methods))
+        return matchers
+
+    def _find_jsonapi_type(self, method: str, url: str) -> str | None:
+        for pattern, methods in self._jsonapi_matchers:
+            if pattern.match(str(url)) and method.upper() in methods:
+                meta = methods[method.upper()]
+                return meta.get("type") if isinstance(meta, dict) else meta
+        return None
+
+    def _wrap_jsonapi_body(self, method: str, url: str, json_data: Any) -> Any:
+        """Wrap flat tool arguments back into the JSON-API envelope.
+
+        When ``flatten_jsonapi_schemas`` promoted ``data.attributes`` properties
+        to the top level, the LLM now sends them as flat params (e.g.
+        ``{"title": "...", "private": true}``).  This reconstructs the envelope
+        the Rootly API expects before the request is sent.
+
+        Bodies that already carry a ``data`` key are left for the existing
+        ``JsonApiBodyRepairMiddleware`` to handle.
+        """
+        if not isinstance(json_data, dict) or method.upper() not in ("POST", "PUT", "PATCH"):
+            return json_data
+        if "data" in json_data:
+            return json_data
+        jsonapi_type = self._find_jsonapi_type(method, str(url))
+        if not jsonapi_type:
+            return json_data
+        return {"data": {"type": jsonapi_type, "attributes": json_data}}
 
     # Date-range caps enforced by the Rootly shift endpoints. The upstream API
     # returns 422 with "Datetime range exceeds N month(s)" when a request
@@ -1185,6 +1224,7 @@ class AuthenticatedHTTPXClient:
             kwargs["params"] = self._transform_params(kwargs["params"])
         self._check_shift_date_range(method, url, kwargs.get("params"))
         if "json" in kwargs:
+            kwargs["json"] = self._wrap_jsonapi_body(method, url, kwargs["json"])
             kwargs["json"] = self._normalize_request_json_payload(method, kwargs["json"])
 
         # Log incoming headers for debugging (before transformation)

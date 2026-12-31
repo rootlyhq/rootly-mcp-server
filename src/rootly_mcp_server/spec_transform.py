@@ -1346,3 +1346,65 @@ def trim_tool_schemas(spec: dict[str, Any]) -> dict[str, Any]:
     visit(spec.get("components", {}).get("schemas", {}))
     counts["removed_property_names"] = frozenset(removed)
     return counts
+
+
+def collect_jsonapi_routes(
+    spec: dict[str, Any],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Extract JSON-API metadata from every write operation (read-only).
+
+    Returns ``{path_template: {METHOD: {"type": jsonapi_type, "attributes": [name, ...]}}}``
+    so callers can:
+
+    * enhance tool descriptions with available attribute names, and
+    * auto-wrap flat attribute arguments into the JSON-API envelope.
+    """
+    jsonapi_routes: dict[str, dict[str, dict[str, Any]]] = {}
+    schemas = spec.get("components", {}).get("schemas", {})
+
+    for path, path_item in spec.get("paths", {}).items():
+        for method in ("post", "put", "patch"):
+            operation = path_item.get(method)
+            if not operation:
+                continue
+
+            content = (
+                operation.get("requestBody", {}).get("content", {}).get("application/vnd.api+json")
+            )
+            if not content:
+                continue
+
+            ref = content.get("schema", {}).get("$ref", "")
+            if not ref:
+                continue
+
+            schema_name = ref.rsplit("/", 1)[-1]
+            resolved = schemas.get(schema_name, {})
+
+            data_props = resolved.get("properties", {}).get("data", {}).get("properties", {})
+            if not data_props:
+                continue
+
+            type_enum = data_props.get("type", {}).get("enum", [])
+            attributes = data_props.get("attributes", {})
+            attr_props = attributes.get("properties", {})
+            if not attr_props:
+                continue
+
+            jsonapi_type = type_enum[0] if type_enum else schema_name
+            attr_summaries: list[str] = []
+            for attr_name, attr_schema in attr_props.items():
+                if isinstance(attr_schema, dict) and (
+                    attr_schema.get("deprecated") or attr_schema.get("readOnly")
+                ):
+                    continue
+                attr_summaries.append(attr_name)
+
+            op_id = operation.get("operationId", "")
+            jsonapi_routes.setdefault(path, {})[method.upper()] = {
+                "type": jsonapi_type,
+                "attributes": sorted(attr_summaries),
+                "operation_id": to_snake_case(op_id) if op_id else "",
+            }
+
+    return jsonapi_routes
