@@ -218,6 +218,42 @@ def _apply_annotations_to_autogen_tools(mcp: FastMCP, openapi_spec: dict[str, An
         logger.info("Applied annotations to %d autogen tool(s)", annotated_count)
 
 
+def _enhance_write_tool_descriptions(
+    mcp: FastMCP,
+    jsonapi_routes: dict[str, dict[str, dict[str, Any]]],
+) -> None:
+    """Append available attribute names to write tool descriptions.
+
+    JSON-API schemas bury writable fields inside ``data.attributes``, so LLMs
+    see only an opaque ``data`` parameter and miss fields like ``private``.
+    This appends a compact attribute list to each write tool's description so
+    every field is discoverable without flattening the schema itself.
+    """
+    _, autogen_provider, _ = _provider_tool_inventory(mcp)
+    if autogen_provider is None:
+        return
+
+    op_id_to_meta: dict[str, dict[str, Any]] = {}
+    for _path, methods in jsonapi_routes.items():
+        for _method, meta in methods.items():
+            op_id = meta.get("operation_id")
+            if op_id:
+                op_id_to_meta[op_id] = meta
+
+    enhanced = 0
+    for tool_name, tool in autogen_provider._tools.items():
+        tool_meta = op_id_to_meta.get(tool_name, {})
+        attrs = tool_meta.get("attributes")
+        if not attrs:
+            continue
+        hint = f"\n\nWritable attributes for data.attributes: {', '.join(attrs)}"
+        tool.description = (tool.description or "") + hint
+        enhanced += 1
+
+    if enhanced:
+        logger.info("Enhanced %d write tool description(s) with attribute hints", enhanced)
+
+
 def _remove_autogen_tools_shadowed_by_curated(mcp: FastMCP) -> None:
     """Drop autogen tools whose name a curated `@mcp.tool` registration provides.
 
@@ -1397,6 +1433,11 @@ def create_rootly_mcp_server(
     trimmed = spec_transform.trim_tool_schemas(filtered_spec)
     logger.debug("Trimmed tool schemas: %s", trimmed)
 
+    # Build JSON-API route metadata used for two things:
+    # 1. Enhance write tool descriptions with available attribute names
+    # 2. Auto-wrap flat attribute args into JSON-API envelope in the HTTP client
+    jsonapi_routes = spec_transform.collect_jsonapi_routes(filtered_spec)
+
     # NOTE: autogen tools whose name collides with a curated `@mcp.tool` are
     # removed AFTER registration by `_remove_autogen_tools_shadowed_by_curated`,
     # which derives the collision set from the real registry instead of a
@@ -1441,7 +1482,11 @@ def create_rootly_mcp_server(
     # Create the authenticated HTTP client with parameter mapping
 
     http_client = AuthenticatedHTTPXClient(
-        base_url=base_url, hosted=hosted, parameter_mapping=parameter_mapping, transport=transport
+        base_url=base_url,
+        hosted=hosted,
+        parameter_mapping=parameter_mapping,
+        transport=transport,
+        jsonapi_routes=jsonapi_routes,
     )
 
     # Create the MCP server using OpenAPI integration
@@ -1788,6 +1833,7 @@ def create_rootly_mcp_server(
     # autogen tools based on HTTP method. Curated tools set their own annotations
     # via @mcp.tool(annotations=...) at registration time.
     _apply_annotations_to_autogen_tools(mcp, filtered_spec)
+    _enhance_write_tool_descriptions(mcp, jsonapi_routes)
 
     if tool_selection_middleware is not None:
         operation_tags = {

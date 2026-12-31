@@ -1915,6 +1915,10 @@ def register_incident_tools(
                 str | None,
                 Field(description="Comma-separated incident type IDs to attach to the incident."),
             ] = None,
+            private: Annotated[
+                bool | None,
+                Field(description="Create the incident as private. Cannot be undone once set."),
+            ] = None,
         ) -> JsonDict:
             """Create an incident with a scoped set of fields for agent-driven workflows."""
             normalized_title = _normalize_optional_text(title)
@@ -1935,6 +1939,9 @@ def register_incident_tools(
                 attributes["title"] = normalized_title
             if normalized_summary is not None:
                 attributes["summary"] = normalized_summary
+
+            if private is not None:
+                attributes["private"] = private
 
             normalized_severity_id = _normalize_optional_text(severity_id)
             if normalized_severity_id is not None:
