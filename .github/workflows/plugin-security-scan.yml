@@ -30,7 +30,7 @@ jobs:
             > "$RUNNER_TEMP/hol-policy/scanner.toml"
 
       - name: Scan plugin
-        uses: hashgraph-online/ai-plugin-scanner-action@5dcda50129c310b1c3c6865e57c1904e45d5cd14 # v1.2.827
+        uses: hashgraph-online/ai-plugin-scanner-action@b67168dd3a3bba00275ce5a45c5da190c282cee5 # v1.2.832
         with:
           plugin_dir: "."
           config: ${{ runner.temp }}/hol-policy/scanner.toml
