@@ -29,7 +29,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb # v7
         with:
           enable-cache: true
 
@@ -77,7 +77,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb # v7
         with:
           enable-cache: true
 
@@ -122,7 +122,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb # v7
         with:
           enable-cache: true
 
@@ -198,7 +198,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb # v7
         with:
           enable-cache: true
 
@@ -225,7 +225,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb # v7
         with:
           enable-cache: true
 
@@ -255,7 +255,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@eb0c6b3896f14ea099ae7b18aab3482002f6dfec # v7
+        uses: astral-sh/setup-uv@7de2e473a0ea5c3b2a3b86fc1e446248e4d499fb # v7
         with:
           enable-cache: true
 
